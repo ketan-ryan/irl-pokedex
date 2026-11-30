@@ -289,19 +289,26 @@ impl ImageCache {
         let wanted: HashSet<String> = keys
             .iter()
             .map(|k| {
+                let mapped_key = k.to_lowercase();
                 self.pokemon_order
                     .iter()
-                    .find(|e| e.key.eq_ignore_ascii_case(k))
-                    .map(|e| e.key.clone())
-                    .unwrap_or_else(|| k.clone())
+                    .find(|e| e.key.eq_ignore_ascii_case(&mapped_key))
+                    .map(|e| e.key.to_lowercase().clone())
+                    .unwrap_or_else(|| mapped_key.clone())
             })
             .collect();
 
-        self.pinned = wanted.clone();
+        trace!("Loading wanted extra {:?}", wanted);
+        self.pinned.extend(wanted.iter().cloned());
 
         let tasks: Vec<_> = wanted
             .into_iter()
             .filter(|key| {
+                if self.sync_cache.read().unwrap().contains_key(key)
+                    || self.loading.read().unwrap().contains_key(key)
+                {
+                    warn!("Skipping key {key}");
+                }
                 !self.sync_cache.read().unwrap().contains_key(key)
                     && !self.loading.read().unwrap().contains_key(key)
             })
@@ -319,7 +326,9 @@ impl ImageCache {
     /// Returns: The cached image handle, if present.
     pub fn get(&self, pokemon_name: &str) -> Option<Handle> {
         let cache = self.sync_cache.read().unwrap();
-        cache.get(pokemon_name).map(|entry| entry.handle.clone())
+        cache
+            .get(&pokemon_name.to_lowercase())
+            .map(|entry| entry.handle.clone())
     }
 
     /// Store a loaded image and its optional center-of-mass offset in the cache.

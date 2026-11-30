@@ -83,6 +83,7 @@ pub struct Info {
     arrow_icon: svg::Handle,
     close_icon: svg::Handle,
     missing_icon: svg::Handle,
+    missingno: iced::widget::image::Handle,
 
     up_interaction: IconButtonInteraction,
     down_interaction: IconButtonInteraction,
@@ -241,6 +242,9 @@ impl Info {
                 ),
                 missing_icon: svg::Handle::from_memory(
                     include_bytes!("../../../assets/info_screen/no_image.svg").as_slice(),
+                ),
+                missingno: iced::widget::image::Handle::from_bytes(
+                    include_bytes!("../../../assets/missingno.png").as_slice(),
                 ),
 
                 up_interaction: IconButtonInteraction::default(),
@@ -563,13 +567,14 @@ impl Info {
         // sprite
         let image = self.return_to.as_ref().and_then(|b| b.image_cache.get(key));
 
-        let thumb: Element<_> = match image {
-            Some(h) => iced::widget::Image::new(h)
-                .width(Length::Fill)
-                .scale(0.85_f32)
-                .into(),
-            None => Space::new().into(),
+        let handle = match image {
+            Some(h) => h,
+            None => self.missingno.clone(),
         };
+        let thumb: Element<_> = iced::widget::Image::new(handle)
+            .width(Length::Fill)
+            .scale(0.85_f32)
+            .into();
 
         // ============info box=================
         let info = self.pokemon_data.get(key).unwrap();

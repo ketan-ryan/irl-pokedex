@@ -291,21 +291,26 @@ impl Forms {
         self.base_name = d.base_name;
     }
 
-    fn scroll_to_selection(&self) -> Task<Message> {
-        let Some(pos) = self.selection.position else {
-            return Task::none();
-        };
+    fn scroll_to_row(&self, row: usize) -> Task<Message> {
         let n = self.form_rows().len();
-        if pos.section != section::FORMS || n <= 1 {
+        if n <= 1 {
             return Task::none();
         }
         operation::snap_to(
             self.scroll_id.clone(),
             scrollable::RelativeOffset {
                 x: 0.0,
-                y: pos.row as f32 / (n - 1) as f32,
+                y: row.min(n - 1) as f32 / (n - 1) as f32,
             },
         )
+    }
+
+    fn scroll_to_selection(&self) -> Task<Message> {
+        match self.selection.position {
+            Some(pos) if pos.section == section::FORMS => self.scroll_to_row(pos.row),
+            Some(_) => Task::none(), // focus is on a button row, leave the scroll alone
+            None => self.scroll_to_row(0), // current Pokémon is always row 0
+        }
     }
 
     fn navigate(&mut self, dir: SelectionDirection) -> Action {
@@ -321,7 +326,11 @@ impl Forms {
         let step_task = info.step(delta).map(Message::Info);
         self.refresh();
         let render_task = self.load_renders();
-        Action::Run(Task::batch([step_task, render_task]))
+        Action::Run(Task::batch([
+            step_task,
+            render_task,
+            self.scroll_to_selection(),
+        ]))
     }
 
     fn load_renders(&mut self) -> Task<Message> {
@@ -337,10 +346,6 @@ impl Forms {
             .flatten()
             .map(|rk| rk.0)
             .collect();
-        debug!(
-            "Load renders called with missing {:?} and renders {:?}",
-            missing, self.renders
-        );
 
         let mut tasks: Vec<_> = missing
             .into_iter()
@@ -354,7 +359,6 @@ impl Forms {
                 } else {
                     name.clone()
                 };
-                debug!("Load renders called with {:?}", key);
                 Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
@@ -473,7 +477,11 @@ impl Forms {
                 let jump = info.jump_to(&key);
                 self.refresh();
                 let renders = self.load_renders();
-                Action::Run(Task::batch([jump.map(Message::Info), renders]))
+                Action::Run(Task::batch([
+                    jump.map(Message::Info),
+                    renders,
+                    self.scroll_to_selection(),
+                ]))
             }
             Message::UpInteraction(i) => {
                 if i == IconButtonInteraction::Released {
