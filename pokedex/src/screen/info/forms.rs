@@ -55,28 +55,28 @@ fn escape(
     };
 
     match (section, direction) {
-        (section::TOP_BUTTONS, Down) => at(section::FORMS, 0, map_col(section::FORMS)),
+        (section::TOP_BUTTONS, Down) => {
+            let c = map_col(section::FORMS).min(sections[section::FORMS].cols_in_row(0) - 1);
+            at(section::FORMS, 0, c)
+        }
         (section::FORMS, Up) => at(section::TOP_BUTTONS, 0, map_col(section::TOP_BUTTONS)),
 
         (section::FORMS, Down) => at(section::BUTTONS, 0, map_col(section::BUTTONS)),
         (section::BUTTONS, Up) => {
-            let c = map_col(section::FORMS);
-            at(
-                section::FORMS,
-                sections[section::FORMS].rows_in_col(c) - 1,
-                c,
-            )
+            let last = sections[section::FORMS].rows - 1;
+            let c = map_col(section::FORMS).min(sections[section::FORMS].cols_in_row(last) - 1);
+            at(section::FORMS, last, c)
         }
 
         _ => None,
     }
 }
 
-fn build_selection_grid(top_cols: usize, forms_rows: usize, forms_cols: usize) -> SelectionGrid {
+fn build_selection_grid(top_cols: usize, forms: SectionShape) -> SelectionGrid {
     SelectionGrid::new(
         vec![
             SectionShape::grid(1, top_cols),
-            SectionShape::grid(forms_rows, forms_cols),
+            forms,
             SectionShape::grid(1, 7),
         ],
         section::FORMS,
@@ -119,11 +119,18 @@ fn derive(info_ptr: &Info) -> Derived {
     let base_name = if is_mega || is_gmax { parent_key } else { None };
 
     let top_cols: usize = if info.gender.single_icon() { 2 } else { 3 };
-    let rows = info.relations.as_ref().map_or(0, Vec::len) + 1;
-    let cols = top_cols - 1;
+    // cells per row: 1 for Both/Genderless, 2 for dimorphic (matches form_rows)
+    let widths: Vec<usize> = std::iter::once(info.gender)
+        .chain(
+            info.relations
+                .iter()
+                .flatten()
+                .map(|r| info_ptr.get_pokemon_info(Some(r.clone())).gender),
+        )
+        .map(|g| if g.single_icon() { 1 } else { 2 })
+        .collect();
 
-    let selection = build_selection_grid(top_cols, rows, cols);
-
+    let selection = build_selection_grid(top_cols, SectionShape::ragged_rows(widths));
     let selected_gender = if info.gender.single_icon() {
         info.gender
     } else {
@@ -289,6 +296,10 @@ impl Forms {
         self.selection = d.selection;
         self.selected_gender = d.selected_gender;
         self.base_name = d.base_name;
+
+        self.close_interaction = IconButtonInteraction::None;
+        self.down_interaction = IconButtonInteraction::None;
+        self.up_interaction = IconButtonInteraction::None;
     }
 
     fn scroll_to_row(&self, row: usize) -> Task<Message> {

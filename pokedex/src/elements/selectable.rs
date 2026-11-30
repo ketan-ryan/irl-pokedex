@@ -19,6 +19,7 @@ pub struct SectionShape {
     pub cols: usize,
     /// Cells per column, when columns differ in height. `None` means a full rectangle.
     col_heights: Option<Vec<usize>>,
+    row_widths: Option<Vec<usize>>,
 }
 
 impl SectionShape {
@@ -27,6 +28,7 @@ impl SectionShape {
             rows,
             cols,
             col_heights: None,
+            row_widths: None,
         }
     }
 
@@ -35,6 +37,16 @@ impl SectionShape {
             rows: col_heights.iter().copied().max().unwrap_or(1),
             cols: col_heights.len().max(1),
             col_heights: Some(col_heights),
+            row_widths: None,
+        }
+    }
+
+    pub fn ragged_rows(row_widths: Vec<usize>) -> Self {
+        Self {
+            rows: row_widths.len().max(1),
+            cols: row_widths.iter().copied().max().unwrap_or(1),
+            col_heights: None,
+            row_widths: Some(row_widths),
         }
     }
 
@@ -43,6 +55,14 @@ impl SectionShape {
             .as_ref()
             .and_then(|h| h.get(col).copied())
             .unwrap_or(self.rows)
+            .max(1)
+    }
+
+    pub fn cols_in_row(&self, row: usize) -> usize {
+        self.row_widths
+            .as_ref()
+            .and_then(|w| w.get(row).copied())
+            .unwrap_or(self.cols)
             .max(1)
     }
 }
@@ -117,7 +137,7 @@ impl SelectionGrid {
         let mut next_position = current;
 
         let moved_within_section = match direction {
-            SelectionDirection::Right if col + 1 < shape.cols => {
+            SelectionDirection::Right if col + 1 < shape.cols_in_row(row) => {
                 next_position.col += 1;
                 next_position.row =
                     Self::remap_row(row, shape.rows_in_col(col), shape.rows_in_col(col + 1));
@@ -131,10 +151,12 @@ impl SelectionGrid {
             }
             SelectionDirection::Down if row + 1 < shape.rows_in_col(col) => {
                 next_position.row += 1;
+                next_position.col = col.min(shape.cols_in_row(row + 1) - 1);
                 true
             }
             SelectionDirection::Up if row > 0 => {
                 next_position.row -= 1;
+                next_position.col = col.min(shape.cols_in_row(row - 1) - 1);
                 true
             }
             _ => false,
