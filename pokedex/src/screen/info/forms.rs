@@ -2,11 +2,13 @@ use std::collections::{HashMap, HashSet};
 
 use iced::{
     Alignment::Center,
-    Border, Color, ContentFit, Element, Font, Length, Size, Task, Theme, alignment,
+    Border, Color, ContentFit, Element, Font, Length, Size, Task, Theme,
+    advanced::graphics::core::widget,
+    alignment,
     font::Weight,
     widget::{
-        Canvas, Column, Image, Row, Space, column, container, responsive, scrollable, stack, svg,
-        text,
+        Canvas, Column, Id, Image, Row, Space, button, column, container, operation, responsive,
+        scrollable, stack, svg, text,
     },
 };
 use log::{debug, warn};
@@ -15,6 +17,9 @@ use crate::{
     elements::{
         common::{self, CommonAssets, action_row, primary_button, secondary_button},
         icon_button::{IconButtonColors, IconButtonInteraction, IconButtonSize, icon_button},
+        selectable::{
+            SectionShape, SelectionDirection, SelectionGrid, SelectionPosition, is_focused_at,
+        },
     },
     enums::{FormInfo, Gender, IOAction, PokemonEntry, PokemonInfo},
     screen::info::{
@@ -24,32 +29,106 @@ use crate::{
     },
 };
 
+mod section {
+    pub const TOP_BUTTONS: usize = 0;
+    pub const FORMS: usize = 1;
+    pub const BUTTONS: usize = 2;
+}
+
+fn escape(
+    sections: &[SectionShape],
+    section: usize,
+    _row: usize,
+    col: usize,
+    direction: SelectionDirection,
+) -> Option<SelectionPosition> {
+    use SelectionDirection::*;
+
+    let at = |section: usize, row: usize, col: usize| Some(SelectionPosition { section, row, col });
+
+    // Column in `to` that sits under the current column's horizontal center.
+    let map_col = |to: usize| {
+        let from_cols = sections[section].cols as f32;
+        let to_cols = sections[to].cols;
+        let x = (col as f32 + 0.5) / from_cols;
+        ((x * to_cols as f32) as usize).min(to_cols.saturating_sub(1))
+    };
+
+    match (section, direction) {
+        (section::TOP_BUTTONS, Down) => at(section::FORMS, 0, map_col(section::FORMS)),
+        (section::FORMS, Up) => at(section::TOP_BUTTONS, 0, map_col(section::TOP_BUTTONS)),
+
+        (section::FORMS, Down) => at(section::BUTTONS, 0, map_col(section::BUTTONS)),
+        (section::BUTTONS, Up) => {
+            let c = map_col(section::FORMS);
+            at(
+                section::FORMS,
+                sections[section::FORMS].rows_in_col(c) - 1,
+                c,
+            )
+        }
+
+        _ => None,
+    }
+}
+
+fn build_selection_grid(top_cols: usize, forms_rows: usize, forms_cols: usize) -> SelectionGrid {
+    SelectionGrid::new(
+        vec![
+            SectionShape::grid(1, top_cols),
+            SectionShape::grid(forms_rows, forms_cols),
+            SectionShape::grid(1, 7),
+        ],
+        section::FORMS,
+        escape,
+    )
+}
+
 struct Derived {
     entry: PokemonEntry,
     info: PokemonInfo,
     relations: Option<Vec<String>>,
     is_mega: bool,
     is_gmax: bool,
+    selection: SelectionGrid,
+    selected_gender: Gender,
+    base_name: Option<String>,
 }
 
 fn derive(info_ptr: &Info) -> Derived {
     let current = info_ptr.get_current();
     let info = info_ptr.get_pokemon_info(Some(current.key.clone()));
 
-    let parent = info
+    let parent_key = info
         .evolves_from
         .as_ref()
         .and_then(|from| from.first())
+        .cloned();
+    let parent = parent_key
+        .as_ref()
         .map(|p| info_ptr.get_pokemon_info(Some(p.clone())));
-
     let is_mega = parent
         .as_ref()
         .and_then(|p| p.mega.as_ref())
-        .is_some_and(|m| m.first() == Some(&current.key));
+        .is_some_and(|m| m.first() == Some(&current.key))
+        || info.mega_type.is_some();
     let is_gmax = parent
         .as_ref()
         .and_then(|p| p.gmax.as_ref())
         .is_some_and(|g| g == &current.key);
+    let base_name = if is_mega || is_gmax { parent_key } else { None };
+
+    let top_cols: usize = if info.gender.single_icon() { 2 } else { 3 };
+    let rows = info.relations.as_ref().map_or(0, Vec::len) + 1;
+    let cols = top_cols - 1;
+
+    let selection = build_selection_grid(top_cols, rows, cols);
+
+    let selected_gender = if info.gender.single_icon() {
+        info.gender
+    } else {
+        Gender::Female
+    };
 
     Derived {
         relations: info.relations.clone(),
@@ -57,6 +136,9 @@ fn derive(info_ptr: &Info) -> Derived {
         info,
         is_mega,
         is_gmax,
+        selection,
+        selected_gender,
+        base_name,
     }
 }
 
@@ -68,6 +150,7 @@ pub struct Forms {
 
     current_entry: PokemonEntry,
     current_info: PokemonInfo,
+    base_name: Option<String>,
 
     relations: Option<Vec<String>>,
 
@@ -75,8 +158,7 @@ pub struct Forms {
     renders: HashMap<RenderKey, iced::widget::image::Handle>,
     pending: HashSet<RenderKey>,
 
-    selected_pos: (usize, usize),
-
+    selected_gender: Gender,
     shiny: bool,
     is_mega: bool,
     is_gmax: bool,
@@ -96,14 +178,21 @@ pub struct Forms {
     down_interaction: IconButtonInteraction,
     close_interaction: IconButtonInteraction,
 
-    male_interaction: IconButtonInteraction,
-    female_interaction: IconButtonInteraction,
-    shiny_interaction: IconButtonInteraction,
+    selection: SelectionGrid,
+
+    scroll_id: widget::Id,
 }
 
 #[derive(Clone, Debug)]
 pub enum Message {
     IOInput(IOAction),
+
+    ToggleFemale,
+    ToggleMale,
+    ToggleShiny,
+    Noop,
+
+    JumpToPokemon(String),
 
     UpInteraction(IconButtonInteraction),
     DownInteraction(IconButtonInteraction),
@@ -114,7 +203,6 @@ pub enum Message {
     FormBtn,
     CryBtn,
 
-    ToggleShiny,
     RenderLoaded(RenderKey, Result<Vec<iced::widget::image::Handle>, String>),
 
     Info(info::Message),
@@ -135,13 +223,14 @@ impl Forms {
             return_to: Some(return_to),
             current_entry: d.entry,
             current_info: d.info,
+            base_name: d.base_name,
             relations: d.relations,
+            selection: d.selection,
+            selected_gender: d.selected_gender,
 
             form_location,
             renders: HashMap::new(),
             pending: HashSet::new(),
-
-            selected_pos: (0,0),
 
             shiny: false,
             is_mega: d.is_mega,
@@ -181,9 +270,7 @@ impl Forms {
             down_interaction: IconButtonInteraction::default(),
             close_interaction: IconButtonInteraction::default(),
 
-            male_interaction: IconButtonInteraction::default(),
-            female_interaction: IconButtonInteraction::default(),
-            shiny_interaction: IconButtonInteraction::default(),
+            scroll_id: Id::unique(),
         };
         let task = this.load_renders();
         (this, task)
@@ -194,12 +281,36 @@ impl Forms {
             return;
         };
         let d = derive(ptr);
-        self.selected_pos = (0,0);
         self.current_entry = d.entry;
         self.current_info = d.info;
         self.relations = d.relations;
         self.is_mega = d.is_mega;
         self.is_gmax = d.is_gmax;
+        self.selection = d.selection;
+        self.selected_gender = d.selected_gender;
+        self.base_name = d.base_name;
+    }
+
+    fn scroll_to_selection(&self) -> Task<Message> {
+        let Some(pos) = self.selection.position else {
+            return Task::none();
+        };
+        let n = self.form_rows().len();
+        if pos.section != section::FORMS || n <= 1 {
+            return Task::none();
+        }
+        operation::snap_to(
+            self.scroll_id.clone(),
+            scrollable::RelativeOffset {
+                x: 0.0,
+                y: pos.row as f32 / (n - 1) as f32,
+            },
+        )
+    }
+
+    fn navigate(&mut self, dir: SelectionDirection) -> Action {
+        self.selection.navigate(dir);
+        Action::Run(self.scroll_to_selection())
     }
 
     fn step(&mut self, delta: isize) -> Action {
@@ -220,20 +331,34 @@ impl Forms {
             .flatten()
             .filter(|k| !self.renders.contains_key(k) && !self.pending.contains(k))
             .collect();
+        let relations: Vec<String> = self
+            .form_rows()
+            .into_iter()
+            .flatten()
+            .map(|rk| rk.0)
+            .collect();
+        debug!(
+            "Load renders called with missing {:?} and renders {:?}",
+            missing, self.renders
+        );
 
-        debug!("Load renders called with missing {:?} and renders {:?}", missing, self.renders);
-
-        let tasks: Vec<_> = missing
+        let mut tasks: Vec<_> = missing
             .into_iter()
             .map(|key| {
                 self.pending.insert(key.clone());
                 let dir = self.form_location.clone();
                 let (name, form) = key.clone();
+                // mega/gmax renders live under the base species' folder
+                let folder_name = if form.mega || form.gmax {
+                    self.base_name.clone().unwrap_or_else(|| name.clone())
+                } else {
+                    name.clone()
+                };
                 debug!("Load renders called with {:?}", key);
                 Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            crate::io::get_form_renders(dir, name, form)
+                            crate::io::get_form_renders(dir, folder_name, form)
                         })
                         .await
                         .map_err(|e| e.to_string())
@@ -244,14 +369,112 @@ impl Forms {
             })
             .collect();
 
+        let info = self.return_to.as_mut().unwrap();
+
+        let load_task = info.load_sprites(&relations).map(Message::Info);
+        tasks.push(load_task);
+
         Task::batch(tasks)
+    }
+
+    fn focused_message(&self) -> Option<Message> {
+        let SelectionPosition { section, row, col } = self.selection.position?;
+
+        match section {
+            section::TOP_BUTTONS => {
+                if self.current_info.gender.single_icon() {
+                    if col == 1 {
+                        Some(Message::ToggleShiny)
+                    } else {
+                        None
+                    }
+                } else {
+                    match col {
+                        0 => Some(Message::ToggleFemale),
+                        1 => Some(Message::ToggleMale),
+                        2 => Some(Message::ToggleShiny),
+                        _ => None,
+                    }
+                }
+            }
+            section::FORMS => {
+                let rows = self.form_rows();
+                let (name, _form) = rows.get(row)?.get(col)?;
+
+                Some(Message::JumpToPokemon(name.clone()))
+            }
+            section::BUTTONS => match col {
+                0 => Some(Message::UpInteraction(IconButtonInteraction::Released)),
+                1 => Some(Message::DownInteraction(IconButtonInteraction::Released)),
+                2 => Some(Message::InfoBtn),
+                3 => Some(Message::RelationsBtn),
+                4 => Some(Message::FormBtn),
+                5 => Some(Message::CryBtn),
+                6 => Some(Message::CloseInteraction(IconButtonInteraction::Released)),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub fn update(&mut self, msg: Message) -> Action {
         match msg {
             Message::IOInput(input) => match input {
-                _ => Action::None,
+                IOAction::ScrollUp => {
+                    if self.selection.position.is_none() {
+                        Action::Run(Task::done(Message::UpInteraction(
+                            IconButtonInteraction::Released,
+                        )))
+                    } else {
+                        self.navigate(SelectionDirection::Up)
+                    }
+                }
+                IOAction::ScrollDown => {
+                    if self.selection.position.is_none() {
+                        Action::Run(Task::done(Message::DownInteraction(
+                            IconButtonInteraction::Released,
+                        )))
+                    } else {
+                        self.navigate(SelectionDirection::Down)
+                    }
+                }
+                IOAction::Left => self.navigate(SelectionDirection::Left),
+                IOAction::Right => self.navigate(SelectionDirection::Right),
+                IOAction::Select => match self.focused_message() {
+                    Some(message) => self.update(message),
+                    None => Action::None,
+                },
             },
+            Message::ToggleFemale => {
+                if self.selected_gender == Gender::Male {
+                    self.selected_gender = Gender::Female;
+                }
+                Action::None
+            }
+            Message::ToggleMale => {
+                if self.selected_gender == Gender::Female {
+                    self.selected_gender = Gender::Male;
+                }
+                Action::None
+            }
+            Message::ToggleShiny => {
+                self.shiny = !self.shiny;
+                Action::Run(self.load_renders())
+            }
+            Message::JumpToPokemon(key) => {
+                let Some(info) = self.return_to.as_mut() else {
+                    return Action::None;
+                };
+                if info.get_current().key.eq_ignore_ascii_case(&key) {
+                    return Action::None; // already showing it
+                }
+
+                debug!("Jumping to {}", key);
+                let jump = info.jump_to(&key);
+                self.refresh();
+                let renders = self.load_renders();
+                Action::Run(Task::batch([jump.map(Message::Info), renders]))
+            }
             Message::UpInteraction(i) => {
                 if i == IconButtonInteraction::Released {
                     self.up_interaction = IconButtonInteraction::Hovered;
@@ -302,46 +525,57 @@ impl Forms {
                 }
                 Action::None
             }
-            Message::ToggleShiny => {
-                self.shiny = !self.shiny;
-                Action::Run(self.load_renders())
-            }
+            Message::Noop => Action::None,
         }
     }
 
-    fn form_cell<'a>(&'a self, key: &RenderKey, w: f32, sprite_h: f32, selected: bool) -> Element<'a, Message> {
-        let buff_h = sprite_h * 0.10;
-        let buff_w = w * 0.10;
-        let outline_color = 
-        // if unfocused {
+    fn form_cell<'a>(
+        &'a self,
+        key: &RenderKey,
+        w: f32,
+        sprite_h: f32,
+        selected: bool,
+        focused: bool,
+    ) -> Element<'a, Message> {
+        let scale_factor = if selected { 1.0 } else { 0.9 };
+        let buff_h = (sprite_h * scale_factor) * 0.10;
+        let buff_w = w * scale_factor * 0.10;
+
+        let unfocused = self.selection.position.is_none();
+        let outline_color = if unfocused && selected {
             Color::from_rgb8(180, 180, 180)
-        // } else {
-            // common::colors::SECONDARY_FOCUS
-        // }
-        ;
+        } else {
+            common::colors::SECONDARY_FOCUS
+        };
+
         let outline = svg(self.outline_svg.clone())
-            .width(Length::Fixed(w + buff_w))
-            .height(Length::Fixed(sprite_h + buff_h))
+            .width(Length::Fixed((w * scale_factor) + buff_w))
+            .height(Length::Fixed((sprite_h * scale_factor) + buff_h))
             .style(move |_, _| svg::Style {
                 color: Some(outline_color),
             });
+
         let sprite: Element<_> = match self.renders.get(key) {
             Some(h) => Image::new(h.clone())
                 .width(Length::Fill)
-                .height(Length::Fixed(sprite_h))
+                .height(Length::Fixed(sprite_h * scale_factor))
                 .content_fit(ContentFit::Contain)
                 .into(),
-            None => Space::new().height(sprite_h).into(),
+            None => Space::new().height(sprite_h * scale_factor).into(),
         };
 
-        let content: Element<_> = if self.renders.get(key).is_some() && 
-            selected {
-            stack![sprite, outline].into()
-        } else {
-            sprite.into()
-        };
+        let info = self.return_to.as_ref().unwrap();
+        let current = info.get_current().key;
+        let content: Element<_> =
+            if (self.renders.get(key).is_some_and(|_| key.0 == current) && unfocused && selected)
+                || focused
+            {
+                stack![sprite, outline].into()
+            } else {
+                sprite.into()
+            };
 
-        let (name, form) = key;
+        let (name, _form) = key;
         let label = self
             .return_to
             .as_ref()
@@ -355,8 +589,8 @@ impl Forms {
                 .align_x(Center)
                 .spacing(4),
         )
-        .width(w)
-        .height(sprite_h + LABEL_H)
+        .width(w * scale_factor)
+        .height((sprite_h * scale_factor) + LABEL_H)
         .into()
     }
 
@@ -377,9 +611,12 @@ impl Forms {
         };
         let node_w = col_w - gutter;
         let sprite_h = (height - LABEL_H - 8.0).max(40.0);
+        let focus = self.selection.position;
 
-        let r = Row::with_children(cells.iter().enumerate().map(|(col, k)| {
-            container(self.form_cell(k, node_w, sprite_h, self.selected_pos == (row_idx, col)))
+        let r: Row<'_, Message> = Row::with_children(cells.iter().enumerate().map(|(col, k)| {
+            let focused = is_focused_at(focus, section::FORMS, row_idx, col);
+            let selected = k.1.gender == self.selected_gender;
+            container(self.form_cell(k, node_w, sprite_h, selected, focused))
                 .width(col_w)
                 .center_x(col_w)
                 .into()
@@ -399,6 +636,7 @@ impl Forms {
         let current = &self.current_entry.key;
 
         std::iter::once(current.clone())
+            // get all relations
             .chain(self.relations.iter().flatten().cloned())
             .map(|name| {
                 let is_current = &name == current;
@@ -408,9 +646,10 @@ impl Forms {
                     info.get_pokemon_info(Some(name.clone())).gender
                 };
                 let genders = match gender {
-                    Gender::Both | Gender::Genderless => vec![gender],
-                    _ => vec![Gender::Female, Gender::Male],
+                    Gender::Dimorphic => vec![Gender::Female, Gender::Male],
+                    _ => vec![gender],
                 };
+                let mega_type = info.get_pokemon_info(Some(name.clone())).mega_type;
                 genders
                     .into_iter()
                     .map(|gender| {
@@ -420,6 +659,7 @@ impl Forms {
                             mega: is_current && self.is_mega,
                             gmax: is_current && self.is_gmax,
                             gender,
+                            mega_type,
                         };
                         (name.clone(), form)
                     })
@@ -434,7 +674,7 @@ impl Forms {
         // no related forms: a single row that fills the area
         if rows.len() <= 1 {
             return match rows.first() {
-                Some(cells) => self.form_row(0,cells, size.width, size.height),
+                Some(cells) => self.form_row(0, cells, size.width, size.height),
                 None => Space::new().into(),
             };
         }
@@ -443,10 +683,15 @@ impl Forms {
         let row_h = size.height * SCROLL_ROW_FRACTION;
         let width = size.width - 12.0; // scrollbar
         scrollable(
-            Column::with_children(rows.iter().enumerate().map(|(i, cells)| self.form_row(i, cells, width, row_h)))
-                .spacing(ROW_SPACING)
-                .width(Length::Fill),
+            Column::with_children(
+                rows.iter()
+                    .enumerate()
+                    .map(|(i, cells)| self.form_row(i, cells, width, row_h)),
+            )
+            .spacing(ROW_SPACING)
+            .width(Length::Fill),
         )
+        .id(self.scroll_id.clone())
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -519,24 +764,109 @@ impl Forms {
     }
 
     pub fn bottom_view<'a>(&'a self, common: &'a CommonAssets) -> Element<'a, Message> {
-        // let info_focused = is_focused_at(focus, section::BUTTONS, 0, 2);
+        let focus: Option<SelectionPosition> = self.selection.position();
 
-        let icon = |handle: &svg::Handle| -> Element<'a, Message> {
-            svg(handle.clone())
-                .width(Length::Fixed(48.0))
-                .height(Length::Fixed(48.0))
+        const BASE_SIZE: f32 = 54.0;
+        const SELECTED_SIZE: f32 = 64.0;
+
+        let icon = |handle: &svg::Handle,
+                    size: f32,
+                    focused: bool,
+                    on_press: Message|
+         -> Element<'a, Message> {
+            let border_color = if focused {
+                common::colors::SECONDARY_FOCUS
+            } else {
+                Color::TRANSPARENT
+            };
+            button(svg(handle.clone()).width(Length::Fill).height(Length::Fill))
+                .padding(BORDER_W)
+                .width(size)
+                .height(size)
+                .on_press(on_press)
+                .style(move |_, _| iced::widget::button::Style {
+                    border: Border {
+                        color: border_color,
+                        width: BORDER_W,
+                        radius: (size / 2.0).into(), // full circle at any size
+                    },
+                    ..Default::default()
+                })
                 .into()
         };
 
-        let gender_icons = match self.current_info.gender {
-            Gender::Both => vec![icon(&self.monomorphic_icon)],
-            Gender::Genderless => vec![icon(&self.genderless_icon)],
-            _ => vec![icon(&self.female_icon), icon(&self.male_icon)],
+        let icon_size =
+            |selected: bool| -> f32 { if selected { SELECTED_SIZE } else { BASE_SIZE } };
+
+        // overlap but whatever
+        let single_icon_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, 0);
+
+        let female_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, 0);
+        let male_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, 1);
+        let shiny_col = if self.current_info.gender.single_icon() {
+            1
+        } else {
+            2
+        };
+        let shiny_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, shiny_col);
+
+        const SLOT: f32 = SELECTED_SIZE; // largest the shiny button ever gets
+        const BORDER_W: f32 = 4.0;
+
+        let female_size = icon_size(self.selected_gender == Gender::Female);
+        let male_size = icon_size(self.selected_gender == Gender::Male);
+        let shiny_size = icon_size(self.shiny);
+
+        let female_button = icon(
+            &self.female_icon,
+            female_size,
+            female_focused,
+            Message::ToggleFemale,
+        );
+        let male_button = icon(
+            &self.male_icon,
+            male_size,
+            male_focused,
+            Message::ToggleMale,
+        );
+        let shiny_button = icon(
+            &self.shiny_icon,
+            shiny_size,
+            shiny_focused,
+            Message::ToggleShiny,
+        );
+
+        let female_slot = container(female_button).center(SLOT);
+        let male_slot = container(male_button).center(SLOT);
+        let shiny_slot = container(shiny_button).center(SLOT);
+
+        let gender_icons: Vec<Element<'a, Message>> = match self.current_info.gender {
+            Gender::Both => vec![
+                container(icon(
+                    &self.monomorphic_icon,
+                    BASE_SIZE,
+                    single_icon_focused,
+                    Message::Noop,
+                ))
+                .center(SLOT)
+                .into(),
+            ],
+            Gender::Genderless => vec![
+                container(icon(
+                    &self.genderless_icon,
+                    BASE_SIZE,
+                    single_icon_focused,
+                    Message::Noop,
+                ))
+                .center(SLOT)
+                .into(),
+            ],
+            _ => vec![female_slot.into(), male_slot.into()],
         };
 
         let icon_row = Row::with_children(gender_icons)
-            .push(icon(&self.shiny_icon))
-            .spacing(12)
+            .push(shiny_slot)
+            .spacing(4)
             .padding(20.0);
 
         let chain_background = container(responsive(move |size| self.forms_view(size)))
@@ -553,13 +883,13 @@ impl Forms {
                 ..Default::default()
             });
 
-        // let up_focused = is_focused_at(focus, section::BUTTONS, 0, 0);
-        // let down_focused = is_focused_at(focus, section::BUTTONS, 0, 1);
-        // let info_focused = is_focused_at(focus, section::BUTTONS, 0, 2);
-        // let relations_focused = is_focused_at(focus, section::BUTTONS, 0, 3);
-        // let forms_focused = is_focused_at(focus, section::BUTTONS, 0, 4);
-        // let cry_focused = is_focused_at(focus, section::BUTTONS, 0, 5);
-        // let close_focused = is_focused_at(focus, section::BUTTONS, 0, 6);
+        let up_focused = is_focused_at(focus, section::BUTTONS, 0, 0);
+        let down_focused = is_focused_at(focus, section::BUTTONS, 0, 1);
+        let info_focused = is_focused_at(focus, section::BUTTONS, 0, 2);
+        let relations_focused = is_focused_at(focus, section::BUTTONS, 0, 3);
+        let forms_focused = is_focused_at(focus, section::BUTTONS, 0, 4);
+        let cry_focused = is_focused_at(focus, section::BUTTONS, 0, 5);
+        let close_focused = is_focused_at(focus, section::BUTTONS, 0, 6);
         let size = IconButtonSize::large();
         let colors = IconButtonColors {
             default_shadow: common::default_shadow(),
@@ -575,7 +905,7 @@ impl Forms {
             &self.up_interaction,
             colors,
             Message::UpInteraction,
-            false,
+            up_focused,
         );
         let down = icon_button(
             self.arrow_icon.clone(),
@@ -584,7 +914,7 @@ impl Forms {
             &self.down_interaction,
             colors,
             Message::DownInteraction,
-            false,
+            down_focused,
         );
         let close = icon_button(
             self.close_icon.clone(),
@@ -593,19 +923,25 @@ impl Forms {
             &self.close_interaction,
             colors,
             Message::CloseInteraction,
+            close_focused,
+        );
+        let info_button = secondary_button(
+            "Info".to_string(),
+            Message::InfoBtn,
+            None,
+            info_focused,
             false,
         );
-        let info_button =
-            secondary_button("Info".to_string(), Message::InfoBtn, None, false, false);
         let relations_button = secondary_button(
             "Relations".to_string(),
             Message::RelationsBtn,
             None,
-            false,
+            relations_focused,
             false,
         );
-        let forms_button = primary_button("Forms".to_string(), Message::FormBtn, false);
-        let cry_button = secondary_button("Cry".to_string(), Message::CryBtn, None, false, false);
+        let forms_button = primary_button("Forms".to_string(), Message::FormBtn, forms_focused);
+        let cry_button =
+            secondary_button("Cry".to_string(), Message::CryBtn, None, cry_focused, false);
         let elements = vec![
             up,
             down,

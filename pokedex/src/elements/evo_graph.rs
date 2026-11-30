@@ -1,4 +1,3 @@
-use log::debug;
 use petgraph::{
     Direction::{Incoming, Outgoing},
     algo::toposort,
@@ -13,8 +12,6 @@ pub fn build_evo_graph(start: &str, get: impl Fn(&str) -> PokemonInfo) -> DiGrap
     let mut nodes: HashMap<String, NodeIndex> = HashMap::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut stack = vec![start.to_lowercase()];
-
-    debug!("Getting evo graph for {:?}", start);
 
     let idx = |g: &mut DiGraph<String, ()>, nodes: &mut HashMap<String, NodeIndex>, name: &str| {
         *nodes
@@ -50,7 +47,6 @@ pub fn build_evo_graph(start: &str, get: impl Fn(&str) -> PokemonInfo) -> DiGrap
         }
     }
 
-    debug!("Built graph {:?}", g);
     g
 }
 

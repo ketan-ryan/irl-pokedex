@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::elements::gstreamer_stream::VideoFrame;
-use crate::enums::{DiskInfo, FormInfo, Gender, PokedexConfig, PokemonInfo, PokemonType};
+use crate::enums::{DiskInfo, FormInfo, Gender, Mega, PokedexConfig, PokemonInfo, PokemonType};
 use crate::{PokedexError, ml};
 
 use iced::widget::image::Handle;
@@ -634,7 +634,15 @@ pub fn get_form_renders(
     let paths: Vec<PathBuf> = if form_info.gmax {
         vec![base.join("gmax")]
     } else if form_info.mega {
-        vec![base.join("mega")]
+        match form_info.mega_type {
+            Some(mega) => match mega {
+                Mega::X => vec![base.join("mega").join("x")],
+                Mega::Y => vec![base.join("mega").join("y")],
+                Mega::Z => vec![base.join("mega").join("z")],
+                _ => vec![base.join("mega")],
+            },
+            None => vec![base.join("mega")],
+        }
     } else {
         match form_info.gender {
             Gender::Male => vec![base.join("male")],

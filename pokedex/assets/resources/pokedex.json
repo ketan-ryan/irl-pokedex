@@ -137,7 +137,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Gigantamax Venusaur": {
         "number": "0003",
@@ -300,7 +301,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "X"
     },
     "Mega Charizard Y": {
         "number": "0006",
@@ -319,7 +321,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Y"
     },
     "Gigantamax Charizard": {
         "number": "0006",
@@ -482,7 +485,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Gigantamax Blastoise": {
         "number": "0009",
@@ -788,7 +792,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Pidgey": {
         "number": "0016",
@@ -925,7 +930,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Rattata": {
         "number": "0019",
@@ -3605,7 +3611,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Machop": {
         "number": "0066",
@@ -4544,7 +4551,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Galarian Slowbro": {
         "number": "0080",
@@ -5327,7 +5335,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Gigantamax Gengar": {
         "number": "0094",
@@ -6465,7 +6474,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "F"
+        "gender": "F",
+        "mega_type": "Unspecified"
     },
     "Horsea": {
         "number": "0116",
@@ -7079,7 +7089,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Tauros": {
         "number": "0128",
@@ -7334,7 +7345,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Lapras": {
         "number": "0131",
@@ -7948,7 +7960,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Snorlax": {
         "number": "0143",
@@ -8403,7 +8416,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "N"
+        "gender": "N",
+        "mega_type": "X"
     },
     "Mega Mewtwo Y": {
         "number": "0150",
@@ -8422,7 +8436,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "N"
+        "gender": "N",
+        "mega_type": "Y"
     },
     "Mew": {
         "number": "0151",
@@ -9685,7 +9700,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Bellossom": {
         "number": "0182",
@@ -10868,7 +10884,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Snubbull": {
         "number": "0209",
@@ -11081,7 +11098,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Shuckle": {
         "number": "0213",
@@ -11185,7 +11203,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Sneasel": {
         "number": "0215",
@@ -11885,7 +11904,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Kingdra": {
         "number": "0230",
@@ -12650,7 +12670,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Lugia": {
         "number": "0249",
@@ -12862,7 +12883,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Torchic": {
         "number": "0255",
@@ -12977,7 +12999,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Mudkip": {
         "number": "0258",
@@ -13092,7 +13115,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Poochyena": {
         "number": "0261",
@@ -13960,7 +13984,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Surskit": {
         "number": "0283",
@@ -14686,7 +14711,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Mawile": {
         "number": "0303",
@@ -14742,7 +14768,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Aron": {
         "number": "0304",
@@ -14870,7 +14897,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Meditite": {
         "number": "0307",
@@ -14962,7 +14990,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Electrike": {
         "number": "0309",
@@ -15056,7 +15085,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Plusle": {
         "number": "0311",
@@ -15381,7 +15411,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Wailmer": {
         "number": "0320",
@@ -15550,7 +15581,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Torkoal": {
         "number": "0324",
@@ -15967,7 +15999,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Zangoose": {
         "number": "0335",
@@ -16788,7 +16821,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Duskull": {
         "number": "0355",
@@ -16992,7 +17026,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Wynaut": {
         "number": "0360",
@@ -17134,7 +17169,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Spheal": {
         "number": "0363",
@@ -17558,7 +17594,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Beldum": {
         "number": "0374",
@@ -17698,7 +17735,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "N"
+        "gender": "N",
+        "mega_type": "Unspecified"
     },
     "Regirock": {
         "number": "0377",
@@ -17838,7 +17876,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "F"
+        "gender": "F",
+        "mega_type": "Unspecified"
     },
     "Latios": {
         "number": "0381",
@@ -17885,7 +17924,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "M"
+        "gender": "M",
+        "mega_type": "Unspecified"
     },
     "Kyogre": {
         "number": "0382",
@@ -17932,7 +17972,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "N"
+        "gender": "N",
+        "mega_type": "Unspecified"
     },
     "Groudon": {
         "number": "0383",
@@ -17979,7 +18020,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "N"
+        "gender": "N",
+        "mega_type": "Unspecified"
     },
     "Rayquaza": {
         "number": "0384",
@@ -18026,7 +18068,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "N"
+        "gender": "N",
+        "mega_type": "Unspecified"
     },
     "Jirachi": {
         "number": "0385",
@@ -19741,7 +19784,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Mismagius": {
         "number": "0429",
@@ -20344,7 +20388,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Munchlax": {
         "number": "0446",
@@ -20482,7 +20527,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Hippopotas": {
         "number": "0449",
@@ -20906,7 +20952,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Weavile": {
         "number": "0461",
@@ -21425,7 +21472,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "M"
+        "gender": "M",
+        "mega_type": "Unspecified"
     },
     "Probopass": {
         "number": "0476",
@@ -23213,7 +23261,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "B"
+        "gender": "B",
+        "mega_type": "Unspecified"
     },
     "Timburr": {
         "number": "0532",
@@ -29238,7 +29287,8 @@
         ],
         "evolves_into": [],
         "base": false,
-        "gender": "N"
+        "gender": "N",
+        "mega_type": "Unspecified"
     },
     "Hoopa Confined": {
         "number": "0720",

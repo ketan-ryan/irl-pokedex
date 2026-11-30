@@ -269,7 +269,9 @@ impl Info {
     }
 
     pub fn get_pokemon_info(&self, pokemon: Option<String>) -> PokemonInfo {
-        let query = pokemon.unwrap_or(self.current_pokemon.key.clone());
+        let query = pokemon
+            .unwrap_or(self.current_pokemon.key.clone())
+            .to_lowercase();
         self.pokemon_data.get(&query).cloned().unwrap_or_default()
     }
 

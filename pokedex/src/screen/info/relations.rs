@@ -2,10 +2,12 @@ use std::collections::HashMap;
 
 use iced::{
     Alignment::Center,
-    Border, Color, ContentFit, Element, Length, Padding, Point, Size, Task, Theme, alignment,
+    Border, Color, ContentFit, Element, Length, Padding, Point, Size, Task, Theme,
+    advanced::graphics::core::widget,
+    alignment,
     widget::{
-        Canvas, Column, Image, Row, Space, column, container, pin, responsive, scrollable, stack,
-        svg, text,
+        Canvas, Column, Id, Image, Row, Space, column, container, operation, pin, responsive,
+        scrollable, stack, svg, text,
     },
 };
 use log::{debug, warn};
@@ -116,6 +118,8 @@ pub struct Relations {
 
     selection: SelectionGrid,
     state: RelationsState,
+
+    scroll_id: widget::Id,
 }
 
 #[derive(Clone, Debug)]
@@ -182,7 +186,16 @@ fn compute_layout(info: &Info, state: &RelationsState) -> Layout {
     let widest = cols.iter().map(Vec::len).max().unwrap_or(1);
 
     let scroll_mode = widest > 2;
-    let current = locate(&graph, &cols, scroll_mode, &name.to_lowercase());
+    let lname = name.to_lowercase();
+    let locate_name = if graph.node_weights().any(|n| *n == lname) {
+        lname
+    } else {
+        info.get_pokemon_info(Some(name.clone()))
+            .evolves_from
+            .and_then(|f| f.first().map(|s| s.to_lowercase()))
+            .unwrap_or(lname)
+    };
+    let current = locate(&graph, &cols, scroll_mode, &locate_name);
 
     let relations: SectionShape = match state {
         RelationsState::Evolutions => {
@@ -199,14 +212,11 @@ fn compute_layout(info: &Info, state: &RelationsState) -> Layout {
         RelationsState::Gigantamax => SectionShape::grid(1, 1),
     };
 
-    debug!("Section shape {:?} with state {:?}", relations, state);
-
     let mut selection = build_selection_grid(top_cols, relations);
     if *state == RelationsState::Evolutions
         && let Some((row, col)) = current
     {
         selection = selection.with_start(section::RELATIONS, row, col);
-        debug!("Starting at position {} {}", row, col);
     }
 
     Layout {
@@ -248,8 +258,10 @@ impl Relations {
 
             selection,
             state: start_state,
+
+            scroll_id: Id::unique(),
         };
-        let task = this.load_graph_sprites();
+        let task = Task::batch([this.load_graph_sprites(), this.scroll_to_selection()]);
         (this, task)
     }
 
@@ -265,6 +277,49 @@ impl Relations {
         }
     }
 
+    fn scroll_to_row(&self, row: usize) -> Task<Message> {
+        if self.state != RelationsState::Evolutions {
+            return Task::none();
+        }
+        let widest = columns(&self.evo_graph)
+            .iter()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(1);
+        let n = paths(&self.evo_graph).len();
+        if widest <= 2 || n <= 1 {
+            return Task::none();
+        }
+        operation::snap_to(
+            self.scroll_id.clone(),
+            scrollable::RelativeOffset {
+                x: 0.0,
+                y: row.min(n - 1) as f32 / (n - 1) as f32,
+            },
+        )
+    }
+
+    fn scroll_to_selection(&self) -> Task<Message> {
+        match self.selection.position {
+            Some(pos) if pos.section == section::RELATIONS => self.scroll_to_row(pos.row),
+            Some(_) => Task::none(), // focus is on a button row, leave the scroll alone
+            None => {
+                let current: String = self.marker_name();
+                let g = &self.evo_graph;
+                let current_pos = paths(g)
+                    .iter()
+                    .enumerate()
+                    .find_map(|(r, p)| p.iter().position(|&n| g[n] == current).map(|c| (r, c)));
+                self.scroll_to_row(current_pos.map_or(0, |(r, _)| r))
+            }
+        }
+    }
+
+    fn navigate(&mut self, dir: SelectionDirection) -> Action {
+        self.selection.navigate(dir);
+        Action::Run(self.scroll_to_selection())
+    }
+
     fn step(&mut self, delta: isize) -> Action {
         let Some(info) = self.return_to.as_mut() else {
             warn!("No info to return to from step!");
@@ -274,7 +329,11 @@ impl Relations {
         self.state = RelationsState::Evolutions;
         self.refresh();
         let sprite_task = self.load_graph_sprites();
-        Action::Run(Task::batch([step_task, sprite_task]))
+        Action::Run(Task::batch([
+            step_task,
+            sprite_task,
+            self.scroll_to_selection(),
+        ]))
     }
 
     fn load_graph_sprites(&mut self) -> Task<Message> {
@@ -354,8 +413,7 @@ impl Relations {
                             IconButtonInteraction::Released,
                         )))
                     } else {
-                        self.selection.navigate(SelectionDirection::Up);
-                        Action::None
+                        self.navigate(SelectionDirection::Up)
                     }
                 }
                 IOAction::ScrollDown => {
@@ -364,18 +422,11 @@ impl Relations {
                             IconButtonInteraction::Released,
                         )))
                     } else {
-                        self.selection.navigate(SelectionDirection::Down);
-                        Action::None
+                        self.navigate(SelectionDirection::Down)
                     }
                 }
-                IOAction::Left => {
-                    self.selection.navigate(SelectionDirection::Left);
-                    Action::None
-                }
-                IOAction::Right => {
-                    self.selection.navigate(SelectionDirection::Right);
-                    Action::None
-                }
+                IOAction::Left => self.navigate(SelectionDirection::Left),
+                IOAction::Right => self.navigate(SelectionDirection::Right),
                 IOAction::Select => match self.focused_message() {
                     Some(message) => self.update(message),
                     None => Action::None,
@@ -422,7 +473,11 @@ impl Relations {
                 self.state = RelationsState::Evolutions;
                 self.refresh();
                 let sprites = self.load_graph_sprites();
-                Action::Run(Task::batch([jump.map(Message::Info), sprites]))
+                Action::Run(Task::batch([
+                    jump.map(Message::Info),
+                    sprites,
+                    self.scroll_to_selection(),
+                ]))
             }
             Message::Info(msg) => match self.return_to.as_mut().unwrap().update(msg) {
                 info::Action::Run(task) => Action::Run(task.map(Message::Info)),
@@ -464,12 +519,49 @@ impl Relations {
         .into()
     }
 
+    /// The graph node that represents the current Pokémon. Megas and gmax forms
+    /// aren't graph nodes, so they fall back to their base form.
+    fn marker_name(&self) -> String {
+        let info = self.return_to.as_ref().unwrap();
+        let current = info.get_current().key;
+        // the graph stores lowercase names; return the node's own spelling
+        if let Some(node) = self
+            .evo_graph
+            .node_weights()
+            .find(|n| n.eq_ignore_ascii_case(&current))
+        {
+            return node.clone();
+        }
+        // not a node: fall back to the base form, if it is one
+        info.get_pokemon_info(Some(current.clone()))
+            .evolves_from
+            .and_then(|from| from.first().map(|f| f.to_lowercase()))
+            .unwrap_or_else(|| current.to_lowercase())
+    }
+
+    fn is_marked(&self, name: &str) -> bool {
+        let info = self.return_to.as_ref().unwrap();
+        let current = info.get_current().key;
+        match self.state {
+            RelationsState::Evolutions => name.eq_ignore_ascii_case(&self.marker_name()),
+            RelationsState::Megas => info
+                .get_pokemon_info(Some(current))
+                .mega
+                .is_some_and(|megas| megas.first().is_some_and(|m| m == name)),
+            RelationsState::Gigantamax => info
+                .get_pokemon_info(Some(current))
+                .gmax
+                .is_some_and(|gmax| gmax == name),
+        }
+    }
+
     fn node_cell<'a>(
         &'a self,
         name: &str,
         w: f32,
         sprite_h: f32,
         focused: bool,
+        marked: bool,
     ) -> Element<'a, Message> {
         let info = self.return_to.as_ref().unwrap();
         let unfocused = self.selection.position.is_none();
@@ -501,20 +593,7 @@ impl Relations {
             None => Space::new().height(img_h).into(),
         };
 
-        let current = info.get_current().key;
-        let should_outline = match self.state {
-            RelationsState::Evolutions => name == current,
-            RelationsState::Megas => info
-                .get_pokemon_info(Some(current))
-                .mega
-                .is_some_and(|megas| megas.get(0) == Some(&name.to_string())),
-            RelationsState::Gigantamax => info
-                .get_pokemon_info(Some(current))
-                .gmax
-                .is_some_and(|gmax| gmax == name),
-        };
-
-        let content: Element<_> = if (should_outline && unfocused) || focused {
+        let content: Element<_> = if (marked && unfocused) || focused {
             stack![sprite, outline].into()
         } else {
             sprite.into()
@@ -562,7 +641,7 @@ impl Relations {
 
         let cells = names.iter().enumerate().map(|(col, name)| {
             let focused = is_focused_at(*focus, section_id, 0, col);
-            pin(self.node_cell(name, node_w, sprite_h, focused))
+            pin(self.node_cell(name, node_w, sprite_h, focused, self.is_marked(name)))
                 .x((col as f32 + 0.5) * col_w - node_w / 2.0)
                 .y((size.height - cell_h) / 2.0)
                 .width(Length::Fill)
@@ -657,12 +736,18 @@ impl Relations {
             let cell_h = sprite_h + LABEL_H;
             let focused = is_focused_at(*focus, section::RELATIONS, row, col);
             layers.push(
-                pin(self.node_cell(&g[node], node_w, sprite_h, focused))
-                    .x(x - node_w / 2.0)
-                    .y(y - cell_h / 2.0)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into(),
+                pin(self.node_cell(
+                    &g[node],
+                    node_w,
+                    sprite_h,
+                    focused,
+                    self.is_marked(&g[node]),
+                ))
+                .x(x - node_w / 2.0)
+                .y(y - cell_h / 2.0)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
             );
         }
 
@@ -692,6 +777,12 @@ impl Relations {
         let row_h = size.height * SCROLL_ROW_FRACTION;
         let sprite_h = (row_h - LABEL_H - 8.0).max(40.0);
 
+        let first_current = all_paths.iter().enumerate().find_map(|(r, p)| {
+            p.iter()
+                .position(|&n| g[n] == self.marker_name())
+                .map(|c| (r, c))
+        });
+
         let rows = all_paths.into_iter().enumerate().map(|(row, path)| {
             let mut r = Row::new().align_y(Center);
             for (col, &node) in path.iter().enumerate() {
@@ -699,7 +790,9 @@ impl Relations {
                     r = r.push(self.arrow());
                 }
                 let focused = is_focused_at(*focus, section::RELATIONS, row, col);
-                r = r.push(self.node_cell(&g[node], node_w, sprite_h, focused));
+                let marked = Some((row, col)) == first_current;
+
+                r = r.push(self.node_cell(&g[node], node_w, sprite_h, focused, marked));
             }
             container(r)
                 .width(Length::Fill)
@@ -714,6 +807,7 @@ impl Relations {
                 .spacing(ROW_SPACING)
                 .width(Length::Fill),
         )
+        .id(self.scroll_id.clone())
         .style(|_theme, status| {
             let scroller_color = match status {
                 scrollable::Status::Dragged { .. } => Color::from_rgba8(15, 0, 150, 1.0),

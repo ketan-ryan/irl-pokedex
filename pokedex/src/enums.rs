@@ -219,6 +219,20 @@ pub enum Gender {
     Genderless,
 }
 
+impl Gender {
+    pub fn single_icon(&self) -> bool {
+        *self != Gender::Dimorphic
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum Mega {
+    X,
+    Y,
+    Z,
+    Unspecified,
+}
+
 #[derive(Clone, Deserialize, Debug, PartialEq)]
 pub struct PokemonInfo {
     pub number: String,
@@ -238,6 +252,7 @@ pub struct PokemonInfo {
     pub mega: Option<Vec<String>>,
     pub gmax: Option<String>,
     pub gender: Gender,
+    pub mega_type: Option<Mega>,
 }
 
 impl Default for PokemonInfo {
@@ -265,6 +280,7 @@ impl Default for PokemonInfo {
             mega: None,
             gmax: None,
             gender: Gender::Genderless,
+            mega_type: None,
         }
     }
 }
@@ -386,4 +402,5 @@ pub struct FormInfo {
     pub mega: bool,
     pub gmax: bool,
     pub gender: Gender,
+    pub mega_type: Option<Mega>,
 }
