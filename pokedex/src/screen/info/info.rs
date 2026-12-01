@@ -996,7 +996,7 @@ impl Info {
         );
         let info_button = primary_button("Info".to_string(), Message::Info, info_focused);
         let relations_button = secondary_button(
-            "Relations".to_string(),
+            "Evolutions".to_string(),
             Message::Relations,
             None,
             relations_focused,

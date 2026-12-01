@@ -952,7 +952,7 @@ impl Forms {
             false,
         );
         let relations_button = secondary_button(
-            "Relations".to_string(),
+            "Evolutions".to_string(),
             Message::RelationsBtn,
             None,
             relations_focused,

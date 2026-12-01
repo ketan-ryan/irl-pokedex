@@ -1029,7 +1029,7 @@ impl Relations {
             false,
         );
         let relations_button = primary_button(
-            "Relations".to_string(),
+            "Evolutions".to_string(),
             Message::RelationsBtn,
             relations_focused,
         );
