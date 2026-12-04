@@ -12,11 +12,12 @@ use iced::{
     widget::{Space, canvas, column, container, image, image::Handle, row, scrollable, svg, text},
     window,
 };
-use log::debug;
+use log::{debug, error};
 
-use crate::screen::common::CommonAssets;
+use crate::elements::icon_button::IconButtonSize;
 use crate::{
     elements::{
+        common::CommonAssets,
         icon_button::{IconButtonColors, IconButtonInteraction, icon_button, split_icon_button},
         registered_icon::{IconState, RegisteredIconWidget},
     },
@@ -26,9 +27,9 @@ use crate::{
 };
 
 #[derive(Clone, Debug)]
-struct Selected {
-    selected_pokemon: Option<PokemonEntry>,
-    selected_idx: Option<usize>,
+pub struct Selected {
+    pub selected_pokemon: Option<PokemonEntry>,
+    pub selected_idx: Option<usize>,
     previously_selected: Option<PokemonEntry>,
     selected_slot: usize,
 }
@@ -37,8 +38,8 @@ struct Selected {
 pub struct PokedexBrowser {
     config: Arc<PokedexConfig>,
     pokemon_data: HashMap<String, PokemonInfo>,
-    owned_pokemon: std::collections::HashSet<String>,
-    image_cache: ImageCache,
+    owned_pokemon: HashMap<String, HashSet<String>>,
+    pub image_cache: ImageCache,
     info_svg: svg::Handle,
 
     // scroll params
@@ -46,7 +47,7 @@ pub struct PokedexBrowser {
     items_per_page: usize,
     top_scroll_id: widget::Id,
     bot_scroll_id: widget::Id,
-    selected: Selected,
+    pub selected: Selected,
     selected_com_offset: Option<f32>,
     scroll_animation: Option<Animation<f32>>,
 
@@ -76,7 +77,7 @@ pub struct PokedexBrowser {
     // filtering
     all_pokemon_entries: Vec<PokemonEntry>,
     criteria: FilterCriteria,
-    owned_filtered: HashSet<String>,
+    owned_filtered: HashMap<String, HashSet<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +103,7 @@ pub enum Action {
     GoHome,
     Run(Task<Message>),
     OpenFilter,
+    OpenInfo(PokemonEntry, Vec<PokemonEntry>),
 }
 
 const TOP_SCREEN_ITEMS: usize = 8;
@@ -148,7 +150,7 @@ impl PokedexBrowser {
     pub fn new(
         config: Arc<PokedexConfig>,
         pokemon_data: HashMap<String, PokemonInfo>,
-        owned_pokemon: std::collections::HashSet<String>,
+        owned_pokemon: HashMap<String, HashSet<String>>,
     ) -> (Self, Task<Message>) {
         let mut visited: HashSet<String> = HashSet::new();
         let mut pokemon_names: Vec<String> = Vec::new();
@@ -183,15 +185,15 @@ impl PokedexBrowser {
                 .cloned();
             let seen_form = group
                 .iter()
-                .find(|n| owned_pokemon.contains(&n.to_lowercase()))
+                .find(|n| owned_pokemon.contains_key(&n.to_lowercase()))
                 .cloned();
             let seen_form: Option<String> = seen_form.map(|s| s.to_lowercase());
 
             let chosen = match (&base_form, &seen_form) {
-                (Some(base), Some(_)) if owned_pokemon.contains(base) => base.clone(),
+                (Some(base), Some(_)) if owned_pokemon.contains_key(base) => base.clone(),
                 (_, Some(seen)) => seen.clone(),
                 (Some(base), None) => base.clone(),
-                (None, None) => group.first().cloned().unwrap(),
+                (None, None) => continue,
             };
 
             if !pokemon_names.contains(&chosen) {
@@ -228,7 +230,7 @@ impl PokedexBrowser {
                 let display = pokemon_data
                     .get(&name)
                     .and_then(|d| {
-                        if owned_pokemon.contains(&name) {
+                        if owned_pokemon.contains_key(&name) {
                             Some(name.clone())
                         } else {
                             d.display_name.clone()
@@ -273,7 +275,7 @@ impl PokedexBrowser {
                 include_bytes!("../../../assets/browse_screen/filter.svg").as_slice(),
             ),
             close_icon: svg::Handle::from_memory(
-                include_bytes!("../../../assets/browse_screen/x.svg").as_slice(),
+                include_bytes!("../../../assets/x.svg").as_slice(),
             ),
             selected: Selected {
                 selected_pokemon,
@@ -318,7 +320,7 @@ impl PokedexBrowser {
             .iter()
             .filter(|entry| {
                 self.pokemon_data.get(&entry.key).is_some_and(|data| {
-                    let check_base = !self.owned_pokemon.contains(&entry.key);
+                    let check_base = !self.owned_pokemon.contains_key(&entry.key);
                     let matches = self.criteria.matches(&entry.key, data, check_base);
                     matches
                 })
@@ -329,12 +331,12 @@ impl PokedexBrowser {
         self.owned_filtered = self
             .owned_pokemon
             .iter()
-            .filter(|name| {
+            .filter(|(name, _images)| {
                 self.pokemon_data
                     .get(*name)
                     .is_some_and(|data| self.criteria.matches(name, data, false))
             })
-            .cloned()
+            .map(|(name, images)| (name.clone(), images.clone()))
             .collect();
 
         filtered.sort_by_cached_key(|name| self.criteria.sort_key(&name.key, &self.pokemon_data));
@@ -413,7 +415,7 @@ impl PokedexBrowser {
     /// # Arguments
     /// * `index` - The Pokémon index to select.
     /// * `preserve_slot` - Whether to keep the current relative slot position when scrolling.
-    fn update_selection_for_index(&mut self, index: usize, preserve_slot: bool) {
+    pub fn update_selection_for_index(&mut self, index: usize, preserve_slot: bool) {
         let current_slot = self.selected.selected_slot;
         let (first_visible, last_visible) = self.visible_range(self.scroll_offset);
 
@@ -446,6 +448,90 @@ impl PokedexBrowser {
             self.selected.selected_slot = current_slot;
         } else {
             self.selected.selected_slot = index.saturating_sub(first_visible);
+        }
+    }
+
+    /// Requests images around an entry without touching selection or scroll state.
+    pub fn load_around_entry(&mut self, entry: &PokemonEntry) -> Task<Message> {
+        let Some(idx) = self
+            .image_cache
+            .pokemon_order
+            .iter()
+            .position(|e| e.key == entry.key)
+        else {
+            return Task::none();
+        };
+        let (start, end) = self.load_range_for_index(idx);
+        self.image_cache.update_visible_range(
+            self.config.sprites_location.clone(),
+            start,
+            end,
+            Some(idx), // spiral-outward order puts the current sprite first
+        )
+    }
+
+    pub fn load_entries(&mut self, keys: &[String]) -> Task<Message> {
+        self.image_cache
+            .load_extra(self.config.sprites_location.clone(), keys)
+    }
+
+    /// Restores selection and scroll position after returning from another screen.
+    pub fn jump_to_entry(&mut self, entry: PokemonEntry) -> Task<Message> {
+        let Some(idx) = self
+            .image_cache
+            .pokemon_order
+            .iter()
+            .position(|e| e.key == entry.key)
+        else {
+            debug!("jump_to_entry: {:?} not in pokemon_order", entry);
+            return Task::none();
+        };
+        let entry = self.image_cache.pokemon_order[idx].clone();
+
+        let (first_visible, last_visible) = self.visible_range(self.scroll_offset);
+        let first = if idx < first_visible {
+            idx
+        } else if idx > last_visible {
+            idx.saturating_sub(self.items_per_page.saturating_sub(1))
+        } else {
+            first_visible
+        };
+
+        self.selected.previously_selected = None;
+        self.selected_com_offset = self.image_cache.get_offset(&entry.key);
+        self.selected.selected_pokemon = Some(entry);
+        self.selected.selected_idx = Some(idx);
+        self.selected.selected_slot = idx - first;
+
+        self.scroll_animation = None;
+        self.scroll_offset = first as f32 * ROW_HEIGHT;
+        self.current_scroll_offset = self.scroll_offset;
+        let (start, end) = self.load_range_for_index(idx);
+        let load = self.image_cache.update_visible_range(
+            self.config.sprites_location.clone(),
+            start,
+            end,
+            Some(idx),
+        );
+
+        Task::batch([
+            operation::scroll_to(
+                self.bot_scroll_id.clone(),
+                scrollable::AbsoluteOffset {
+                    x: 0.0,
+                    y: self.scroll_offset,
+                },
+            ),
+            load,
+        ])
+    }
+
+    /// Handles messages forwarded from a screen that is holding this browser.
+    /// Only background work (image loads) is relevant here; navigation actions are ignored.
+    pub fn update_background(&mut self, msg: Message) -> Task<Message> {
+        match self.update(msg) {
+            Action::Run(task) => task,
+            _ => Task::none(),
         }
     }
 
@@ -482,6 +568,7 @@ impl PokedexBrowser {
                 if self.show_keyboard {
                     return Action::None;
                 }
+
                 // Bottom scrollable's absolute position represents how far we've scrolled
                 let bot_scroll_pos = viewport.absolute_offset().y;
                 let rh = ROW_HEIGHT + 0.0;
@@ -585,7 +672,8 @@ impl PokedexBrowser {
                     None => Action::None,
                 }
             }
-            Message::ImageLoadFailed(_name, generation) => {
+            Message::ImageLoadFailed(name, generation) => {
+                error!("Failed to load sprite {:?}", name);
                 if !self.image_cache.is_generation_current(generation) {
                     return Action::None;
                 }
@@ -600,6 +688,13 @@ impl PokedexBrowser {
             Message::IOInput(action) => {
                 if !self.show_keyboard {
                     let current_index = self.selected.selected_idx.unwrap_or(0);
+
+                    if action == IOAction::Select && self.selected.selected_pokemon.is_some() {
+                        return Action::OpenInfo(
+                            self.selected.selected_pokemon.as_ref().unwrap().clone(),
+                            self.image_cache.pokemon_order.clone(),
+                        );
+                    }
 
                     let new_index = match action {
                         IOAction::ScrollUp => current_index.saturating_sub(1),
@@ -856,7 +951,7 @@ impl PokedexBrowser {
 
                 let info = self.pokemon_data.get(&entry.key).unwrap();
 
-                let is_owned = self.owned_pokemon.contains(&entry.key);
+                let is_owned = self.owned_pokemon.contains_key(&entry.key);
                 self.render_pokemon_item(entry, info, is_owned, opacity, false, false, true)
             })
             .collect();
@@ -900,8 +995,8 @@ impl PokedexBrowser {
                 // push it down a bit for visual rather than true centering
                 Space::new().height(Length::Fixed(50.0)),
                 image(common.pokeball_handle.clone())
-                    .opacity(0.2)
-                    .scale(0.95)
+                    .opacity(0.2_f32)
+                    .scale(0.95_f32)
             ]
             .width(Length::Fill)
             .align_x(Alignment::Center)
@@ -1016,7 +1111,7 @@ impl PokedexBrowser {
                     );
                 }
                 let info = self.pokemon_data.get(&entry.key).unwrap();
-                let is_owned = self.owned_pokemon.contains(&entry.key);
+                let is_owned = self.owned_pokemon.contains_key(&entry.key);
                 let selected = self.selected.selected_pokemon.as_ref() == Some(entry);
                 let was_selected = self.selected.previously_selected.as_ref() == Some(entry);
 
@@ -1085,7 +1180,7 @@ impl PokedexBrowser {
                         image(handle.clone())
                             .width(Length::Fixed(info_size))
                             .height(Length::Fixed(info_size))
-                            .opacity(0.0),
+                            .opacity(0.0_f32),
                         container(
                             image(handle.clone())
                                 .content_fit(iced::ContentFit::Cover)
@@ -1214,7 +1309,7 @@ impl PokedexBrowser {
 
         let mut screen = iced::widget::Stack::with_children(elements);
 
-        let search = container(split_icon_button(
+        let search = split_icon_button(
             self.search_icon.clone(),
             Some("Search"),
             &self.search_interaction,
@@ -1225,23 +1320,34 @@ impl PokedexBrowser {
             &self.search_close_interaction,
             IconButtonColors::default(),
             Message::SearchCloseInteraction,
-        ))
-        .padding(5);
+        );
 
         let filter = icon_button(
             self.filter_icon.clone(),
+            IconButtonSize::default(),
             Some("Filter"),
             &self.filter_interaction,
             IconButtonColors::default(),
             Message::FilterInteraction,
+            false,
         );
 
         let close = icon_button(
             self.close_icon.clone(),
+            IconButtonSize {
+                padding: iced::Padding {
+                    top: 3.0,
+                    bottom: 3.0,
+                    left: 7.0,
+                    right: 7.0,
+                },
+                ..Default::default()
+            },
             None,
             &self.close_interaction,
             IconButtonColors::default(),
             Message::CloseInteraction,
+            false,
         );
 
         screen = screen.push(
@@ -1254,9 +1360,17 @@ impl PokedexBrowser {
                     close,
                     Space::new().width(Length::FillPortion(25))
                 ]
-                .align_y(Alignment::End)
-                .height(Length::FillPortion(2))
+                .spacing(5.0)
+                .align_y(Alignment::Center)
+                .height(Length::Fill)
             ])
+            .align_y(Alignment::End)
+            .padding(iced::Padding {
+                left: 6.0,
+                right: 6.0,
+                top: 5.0,
+                bottom: 0.0,
+            })
             .style(|_| container::Style {
                 background: None,
                 ..Default::default()

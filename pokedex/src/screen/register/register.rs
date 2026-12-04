@@ -1,7 +1,7 @@
 use iced::Length::{self, Fill};
 use iced::animation::Animation;
 use iced::widget::{Space, button, column, container, row, stack, text};
-use iced::{Alignment, Color, Element, Radians, Subscription, Task, time};
+use iced::{Alignment, Color, Element, Radians, Subscription, Task, Vector, time};
 use iced::{Background, ContentFit, Padding};
 use iced_gif::Gif;
 
@@ -10,9 +10,12 @@ use image;
 use log::{debug, error, trace};
 
 use std::f32::consts::PI;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::elements::message_box::Metrics;
+use crate::elements::modal::modal_button_style;
 use crate::{
     elements::{
         gstreamer_stream::VideoFrame,
@@ -190,13 +193,15 @@ pub enum Message {
     ReadEntry,
     NoiseReady(Option<iced::widget::image::Handle>),
     Quantized(Vec<[f64; 3]>),
-    UpdatedLocalDex(Result<(), String>),
+    UpdatedLocalDex(Result<(String, PathBuf), String>),
+    DexSaved(Result<(), String>),
 }
 
 pub enum Action {
     None,
     GoHome,
     OpenPokedex,
+    OpenInfo(String),
     Run(Task<Message>),
 }
 
@@ -269,7 +274,10 @@ impl Register {
     pub fn update(&mut self, msg: Message) -> Action {
         match msg {
             Message::HomeToggled => Action::GoHome,
-            Message::OpenPokedex => Action::OpenPokedex,
+            Message::OpenPokedex => match &self.found_pokemon {
+                Some(pokemon) => Action::OpenInfo(pokemon.to_string()),
+                None => Action::OpenPokedex,
+            },
             Message::Start(frame) => {
                 self.state = State::Classifying;
                 self.captured_frame = Some(iced::widget::image::Handle::from_rgba(
@@ -421,7 +429,7 @@ impl Register {
 
                     // pokemon name, for the sake of grabbing images
                     let poke = pokemon.unwrap().to_string().to_lowercase();
-                    let type_images = io::get_type_images(
+                    self.type_images = io::resolve_type_images(
                         self.config
                             .pokedex_json
                             .get(pokemon_name)
@@ -430,16 +438,6 @@ impl Register {
                             .types
                             .clone(),
                     );
-
-                    self.type_images =
-                        type_images
-                            .iter()
-                            .map(|path| {
-                                iced::widget::image::Handle::from_bytes(std::fs::read(path).expect(
-                                    &format!("Failed to read type image at path: {}", path),
-                                ))
-                            })
-                            .collect();
 
                     return Action::Run(Task::perform(
                         async move { Self::classify(poke, loc, false).map_err(|e| e.to_string()) },
@@ -454,6 +452,7 @@ impl Register {
                 let is_error_set = self.failed_classification.is_some();
                 // if we are here, err is Some
                 self.failed_classification = err;
+                self.found_pokemon = None;
 
                 let cfg = self.config.clone();
                 let loc = cfg.sprites_location.clone();
@@ -498,30 +497,20 @@ impl Register {
                 let found = self.found_pokemon.as_ref().unwrap().clone();
                 let saved_imgs_dir: String = self.config.saved_imgs_dir.clone();
 
-                if !self.config.local_dex.borrow().contains(&found) && !self.first_register {
+                if !self.config.local_dex.borrow().contains_key(&found) && !self.first_register {
                     self.pokeball_register_anim.go_mut(1.0, Instant::now());
                     self.first_register = true;
-                    self.config.local_dex.borrow_mut().push(found.to_string());
-
-                    let list: Vec<String> = self.config.local_dex.borrow().clone();
-
-                    return Action::Run(Task::batch(vec![
-                        Task::future(io::add_dex_img(saved_imgs_dir, found))
-                            .map(|res| Message::UpdatedLocalDex(res.map_err(|e| e.to_string()))),
-                        Task::future(io::update_dex(list))
-                            .map(|res| Message::UpdatedLocalDex(res.map_err(|e| e.to_string()))),
-                    ]));
                 } else {
                     trace!(
                         "Skipping registration for {} as it is already registered",
                         &self.found_pokemon.as_ref().unwrap()
                     );
                     self.already_registered = true;
-                    return Action::Run(
-                        Task::future(io::add_dex_img(saved_imgs_dir, found))
-                            .map(|res| Message::UpdatedLocalDex(res.map_err(|e| e.to_string()))),
-                    );
                 }
+                Action::Run(
+                    Task::future(io::add_dex_img(saved_imgs_dir, found))
+                        .map(|res| Message::UpdatedLocalDex(res.map_err(|e| e.to_string()))),
+                )
             }
             Message::NoiseReady(handle) => {
                 self.pokemon_details.update_noise_handle(handle);
@@ -534,9 +523,29 @@ impl Register {
 
                 Action::None
             }
-            Message::UpdatedLocalDex(res) => {
-                if res.is_err() {
-                    error!("Error with async dex ops: {}", res.unwrap_err())
+            Message::UpdatedLocalDex(res) => match res {
+                Ok((name, path)) => {
+                    let list = {
+                        let mut dex = self.config.local_dex.borrow_mut();
+                        dex.entry(name)
+                            .or_default()
+                            .insert(path.to_string_lossy().into_owned());
+                        dex.clone()
+                    };
+
+                    Action::Run(
+                        Task::future(io::update_dex(list))
+                            .map(|res| Message::DexSaved(res.map_err(|e| e.to_string()))),
+                    )
+                }
+                Err(e) => {
+                    error!("Failed to save dex image: {e}");
+                    Action::None
+                }
+            },
+            Message::DexSaved(res) => {
+                if let Err(e) = res {
+                    error!("Failed to write local dex: {e}");
                 }
                 Action::None
             }
@@ -812,11 +821,13 @@ impl Register {
             //TODO: Investigate stutter
             let dex_but = button("Go to Pokédex")
                 .padding(10)
-                .on_press(Message::OpenPokedex);
+                .on_press(Message::OpenPokedex)
+                .style(modal_button_style(None));
 
             let ret_but = button("Retry Photo")
                 .padding(10)
-                .on_press(Message::HomeToggled);
+                .on_press(Message::HomeToggled)
+                .style(modal_button_style(None));
 
             let t = self.failed_classification.as_ref().unwrap();
 
@@ -847,6 +858,7 @@ impl Register {
                         vec![dex_but, ret_but],
                         modal_width,
                         220.0,
+                        Metrics::REFERENCE,
                         None,
                     ))
                     .center(Length::Fill)
@@ -1072,7 +1084,7 @@ impl Register {
                     .content_fit(ContentFit::Fill);
 
                 // "Timer" - give the pokeball a few seconds to show up
-                let ball_opacity = if ball_scale > 5.0 { 0.0 } else { 1.0 };
+                let ball_opacity = if ball_scale > 5.0 { 0.0 } else { 1.0_f32 };
 
                 // Pokeball icon
                 let ball_img = iced::widget::image(self.pokeball_icon.clone())
@@ -1102,12 +1114,11 @@ impl Register {
                             vec![],
                             250.0,
                             175.0,
-                            Some(iced::Padding {
-                                top: 4.0,
-                                bottom: 0.0,
-                                left: 14.5,
-                                right: 14.5,
-                            })
+                            Metrics {
+                                margin: Vector::new(0.0, 0.0),
+                                ..Metrics::REFERENCE
+                            },
+                            None
                         )
                     ]
                     .spacing(8)
@@ -1218,6 +1229,7 @@ impl Register {
                     vec![],
                     420.0,
                     110.0,
+                    Metrics::REFERENCE,
                     None,
                 ))
                 .width(Length::Fill)

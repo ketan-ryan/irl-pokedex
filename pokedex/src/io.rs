@@ -1,24 +1,56 @@
 use anyhow::{Result, anyhow};
 use config::Config;
+use fs4;
 use log::{debug, trace, warn};
 use tokio;
-use tokio::io::AsyncReadExt;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::elements::gstreamer_stream::VideoFrame;
-use crate::enums::{PokedexConfig, PokemonInfo, PokemonType};
+use crate::enums::{DiskInfo, FormInfo, Gender, Mega, PokedexConfig, PokemonInfo, PokemonType};
 use crate::{PokedexError, ml};
+
+use iced::widget::image::Handle;
 
 const LOCAL_DEX_NAME: &str = "local_pokedex.json";
 const SAVED_IMGS_DIR: &str = "saved_images";
 const STAGING_DIR: &str = "staging";
+const MISSINGNO_IMAGE: &str = "assets/missingno.png";
+
+/// Decode image bytes to an RGBA handle plus dimensions.
+fn decode_rgba(bytes: &[u8]) -> Result<(Handle, u32, u32)> {
+    let img = image::load_from_memory(bytes)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Ok((Handle::from_rgba(w, h, img.into_raw()), w, h))
+}
+
+fn load_missingno() -> Result<(Handle, u32, u32)> {
+    decode_rgba(&fs::read(MISSINGNO_IMAGE)?)
+}
+
+/// Pick the last PNG (alphabetically) in `folder`, which is the clean default pose.
+fn read_default_png(folder: &Path, pokemon_name: &str) -> Result<Vec<u8>> {
+    let mut entries: Vec<_> = fs::read_dir(folder)?.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    entries
+        .into_iter()
+        .rev()
+        .find_map(|entry| {
+            let path = entry.path();
+            if path.extension()?.to_str()? == "png" {
+                fs::read(&path).ok()
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| anyhow!("Failed to get image for pokemon {}", pokemon_name))
+}
 
 /// Build the asset paths for the given Pokémon types.
 ///
@@ -49,6 +81,12 @@ pub fn validate_config() -> Result<PokedexConfig, PokedexError> {
     let path = config.get("sprites_location");
     if path.is_none() {
         let mcerr = "Could not find key sprites_location in config. Assets cannot be loaded.";
+        return Err(PokedexError::MalformedConfig(mcerr.to_string()));
+    }
+
+    let form_path = config.get("renders_location");
+    if form_path.is_none() {
+        let mcerr = "Could not find key renders_location in config. Assets cannot be loaded.";
         return Err(PokedexError::MalformedConfig(mcerr.to_string()));
     }
 
@@ -120,6 +158,7 @@ pub fn validate_config() -> Result<PokedexConfig, PokedexError> {
     Ok(PokedexConfig {
         pokedex_json: entries,
         sprites_location: path.unwrap().to_string(),
+        form_location: form_path.unwrap().to_string(),
         session: model,
         classes: classes,
         confidence: confidence,
@@ -219,29 +258,13 @@ pub fn load_name_maps(filename: &str) -> HashMap<String, String> {
 ///
 /// Returns: The PNG bytes for the selected sprite, or an error if none can be found.
 pub fn load_png(sprite_folder: String, pokemon_name: &str) -> Result<Vec<u8>, anyhow::Error> {
-    let folder = get_local_path()?.join(sprite_folder).join(pokemon_name);
-
-    let img = {
-        // first collect entries
-        let mut entries: Vec<_> = std::fs::read_dir(folder)?.filter_map(|e| e.ok()).collect();
-        // then reverse them
-        entries.sort_by_key(|e| e.file_name());
-        // the last photo in a directory, alphabetically, will be the clean
-        // default pose for the pokemon.
-        entries.into_iter().rev().find_map(|entry| {
-            let path = entry.path();
-            if path.extension()?.to_str()? == "png" {
-                std::fs::read(&path).ok()
-            } else {
-                None
-            }
+    get_local_path()
+        .map_err(anyhow::Error::from)
+        .and_then(|p| read_default_png(&p.join(sprite_folder).join(pokemon_name), pokemon_name))
+        .or_else(|e| {
+            warn!("Falling back to missingno for {pokemon_name}: {e}");
+            fs::read(MISSINGNO_IMAGE).map_err(|e| anyhow!("Failed to read {MISSINGNO_IMAGE}: {e}"))
         })
-    };
-    if img.is_none() {
-        return Err(anyhow!("Failed to get image for pokemon {}", pokemon_name));
-    }
-
-    Ok(img.unwrap())
 }
 
 /// Resolve the local application directory that contains the executable and data files.
@@ -264,7 +287,7 @@ pub fn get_local_path() -> Result<PathBuf, PokedexError> {
             "Executable must be in a directory".into(),
         ));
     }
-    let exe_dir: &std::path::Path = exe_parent.unwrap();
+    let exe_dir: &Path = exe_parent.unwrap();
 
     Ok(exe_dir.into())
 }
@@ -313,7 +336,9 @@ pub fn save_frame(frame: &VideoFrame) -> Result<(), image::ImageError> {
 /// - path: An optional override path for the local dex file.
 ///
 /// Returns: A reference-cell wrapper around the loaded Pokémon list.
-pub fn read_or_create_dex(path: Option<&String>) -> Result<RefCell<Vec<String>>, anyhow::Error> {
+pub fn read_or_create_dex(
+    path: Option<&String>,
+) -> Result<RefCell<HashMap<String, HashSet<String>>>, anyhow::Error> {
     let out_path = if path.is_none() {
         debug!(
             "No local pokedex path in config, falling back to {}",
@@ -339,12 +364,12 @@ pub fn read_or_create_dex(path: Option<&String>) -> Result<RefCell<Vec<String>>,
                 e.to_string(),
                 &path
             );
-            std::fs::write(path, "[]")?;
-            "[]".to_string()
+            std::fs::write(path, "{}")?;
+            "{}".to_string()
         }
     };
 
-    let map: Vec<String> = serde_json::from_str(&local_dex).map_err(|e| {
+    let map: HashMap<String, HashSet<String>> = serde_json::from_str(&local_dex).map_err(|e| {
         warn!("Error parsing local pokedex: {}", e.to_string());
         PokedexError::MalformedPokedex(e.to_string())
     })?;
@@ -358,7 +383,9 @@ pub fn read_or_create_dex(path: Option<&String>) -> Result<RefCell<Vec<String>>,
 /// - pokemon_list: The updated list of Pokémon names to save.
 ///
 /// Returns: Nothing, or an error if the file cannot be written.
-pub async fn update_dex(pokemon_list: Vec<String>) -> Result<(), anyhow::Error> {
+pub async fn update_dex(
+    pokemon_list: HashMap<String, HashSet<String>>,
+) -> Result<(), anyhow::Error> {
     let config = load_settings()?;
     let local_dex_path = config.get("local_dex_path");
 
@@ -420,8 +447,11 @@ pub fn read_or_create_images_dir(path: Option<&String>) -> Result<String, anyhow
 /// - dex_path: The base dex directory where Pokémon folders are stored.
 /// - pokemon_name: The Pokémon folder that should receive the image.
 ///
-/// Returns: Nothing, or an error if the image cannot be copied.
-pub async fn add_dex_img(dex_path: String, pokemon_name: String) -> Result<(), anyhow::Error> {
+/// Returns: the new path, or an error if the image cannot be copied.
+pub async fn add_dex_img(
+    dex_path: String,
+    pokemon_name: String,
+) -> Result<(String, PathBuf), anyhow::Error> {
     let imgs_path = get_local_path()?.join(STAGING_DIR);
 
     let dex_buf: PathBuf = dex_path.into();
@@ -439,7 +469,7 @@ pub async fn add_dex_img(dex_path: String, pokemon_name: String) -> Result<(), a
         .into());
     }
 
-    let save_dir = dex_buf.join(pokemon_name);
+    let save_dir = dex_buf.join(pokemon_name.clone());
     tokio::fs::create_dir_all(&save_dir).await?;
     trace!("Saving image to {:?}", save_dir);
 
@@ -447,7 +477,33 @@ pub async fn add_dex_img(dex_path: String, pokemon_name: String) -> Result<(), a
     tokio::fs::copy(imgs_path.join(&img_path), &dest).await?;
 
     debug!("Moved image to {:?}", dest);
-    Ok(())
+    Ok((pokemon_name, dest))
+}
+
+pub async fn delete_dex_img(dex_path: String) -> Result<String, anyhow::Error> {
+    debug!("Deleting selected image {}", dex_path);
+    tokio::fs::remove_file(dex_path.clone()).await?;
+
+    Ok(dex_path)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GalleryImage {
+    pub handle: Handle,
+    pub width: u32,
+    pub height: u32,
+    pub path: String,
+    pub thumbnail: bool,
+}
+
+const THUMBNAIL_FILE: &str = "thumbnail.txt";
+
+pub fn set_thumbnail(dir: &Path, image: &Path) -> Result<(), String> {
+    let name = image
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name").to_string())?;
+    fs::write(dir.join(THUMBNAIL_FILE), name.to_string_lossy().as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 /// Read all PNG images stored for a Pokémon from the dex directory.
@@ -458,28 +514,146 @@ pub async fn add_dex_img(dex_path: String, pokemon_name: String) -> Result<(), a
 ///
 /// Returns: A vector of PNG image bytes for the requested Pokémon.
 pub async fn get_dex_images(
-    dex_path: &PathBuf,
+    dex_path: PathBuf,
     pokemon_name: String,
-) -> Result<Vec<Vec<u8>>, anyhow::Error> {
-    let imgs_dir = dex_path.join(pokemon_name);
-    let mut read_dir = tokio::fs::read_dir(imgs_dir).await?;
-    let mut entries = Vec::new();
+) -> anyhow::Result<Vec<GalleryImage>> {
+    let dir = dex_path.join(pokemon_name);
+    let mut read_dir = tokio::fs::read_dir(&dir).await?;
+    let mut paths = Vec::new();
 
     while let Some(entry) = read_dir.next_entry().await? {
         let path = entry.path();
-        let mut current_entry = Vec::new();
-
-        trace!("Found file {:?}", &path);
-
-        if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("png") {
-            let mut file = tokio::fs::File::open(&path).await?;
-            file.read_to_end(&mut current_entry).await?;
+        if path.extension().is_some_and(|e| e == "png") {
+            paths.push(path);
         } else {
             debug!("Skipping file {:?}", &path);
         }
+    }
+    paths.sort(); // read_dir order is unspecified
 
-        entries.push(current_entry);
+    // sidecar file
+    let thumbnail_path: Option<PathBuf> = tokio::fs::read_to_string(dir.join(THUMBNAIL_FILE))
+        .await
+        .ok()
+        .and_then(|s| Some(dir.join(Path::new(s.trim()).file_name()?)))
+        .filter(|p| paths.contains(p))
+        .or_else(|| {
+            let first = paths.first().cloned();
+            first.as_ref().map(|f| set_thumbnail(&dir, &f));
+
+            first
+        });
+
+    let mut handles = Vec::with_capacity(paths.len());
+    for path in paths {
+        let thumb = Some(&path) == thumbnail_path.as_ref();
+        let gallery_img = tokio::task::spawn_blocking(move || {
+            let (handle, width, height) = fs::read(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|b| decode_rgba(&b))
+                .or_else(|e| {
+                    warn!("Failed to load {path:?}: {e}, falling back to missingno");
+                    load_missingno()
+                })?;
+            anyhow::Ok(GalleryImage {
+                handle,
+                width,
+                height,
+                path: path.to_string_lossy().into_owned(),
+                thumbnail: thumb,
+            })
+        })
+        .await??;
+        handles.push(gallery_img);
+    }
+    Ok(handles)
+}
+
+const UNKNOWN_TYPE_IMAGE: &str = "assets/types/unknown.png";
+
+fn load_image(path: &str) -> Option<Handle> {
+    fs::read(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|b| decode_rgba(&b))
+        .or_else(|e| {
+            warn!("Failed to load image at {path:?}: {e}, falling back to missingno");
+            load_missingno()
+        })
+        .map(|(handle, ..)| handle)
+        .map_err(|e| warn!("Failed to load {MISSINGNO_IMAGE}: {e}"))
+        .ok()
+}
+
+pub fn resolve_type_images(types: Vec<PokemonType>) -> Vec<Handle> {
+    let mut handles: Vec<Handle> = get_type_images(types)
+        .iter()
+        .filter_map(|path| load_image(path))
+        .collect();
+
+    if handles.is_empty() {
+        handles.extend(load_image(UNKNOWN_TYPE_IMAGE));
     }
 
-    Ok(entries)
+    handles
+}
+
+pub fn get_remaining_space() -> std::result::Result<DiskInfo, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bin_dir = exe.parent().ok_or("Could not determine binary directory")?;
+    let available_bytes = fs4::available_space(bin_dir).map_err(|e| e.to_string())?;
+    let total_bytes = fs4::total_space(bin_dir).map_err(|e| e.to_string())?;
+
+    Ok(DiskInfo {
+        used_space: total_bytes.saturating_sub(available_bytes),
+        total_space: total_bytes,
+    })
+}
+
+fn load_render(path: &Path, pokemon_name: &str) -> Result<Handle, anyhow::Error> {
+    read_default_png(path, pokemon_name)
+        .and_then(|bytes| decode_rgba(&bytes))
+        .or_else(|e| {
+            warn!(
+                "Form render falling back to missingno for {pokemon_name} and path {path:?}: {e}"
+            );
+            load_missingno()
+        })
+        .map(|(handle, ..)| handle)
+}
+
+pub fn get_form_renders(
+    render_folder: String,
+    pokemon_name: String,
+    form_info: FormInfo,
+) -> Result<Vec<Handle>, anyhow::Error> {
+    let base = get_local_path()?
+        .join(render_folder)
+        .join(&pokemon_name)
+        .join(if form_info.shiny { "shiny" } else { "base" });
+
+    let paths: Vec<PathBuf> = if form_info.gmax {
+        vec![base.join("gmax")]
+    } else if form_info.mega {
+        match form_info.mega_type {
+            Some(mega) => match mega {
+                Mega::X => vec![base.join("mega").join("x")],
+                Mega::Y => vec![base.join("mega").join("y")],
+                Mega::Z => vec![base.join("mega").join("z")],
+                _ => vec![base.join("mega")],
+            },
+            None => vec![base.join("mega")],
+        }
+    } else {
+        match form_info.gender {
+            Gender::Male => vec![base.join("male")],
+            Gender::Female => vec![base.join("female")],
+            Gender::Dimorphic => vec![base.join("female"), base.join("male")],
+            _ => vec![base],
+        }
+    };
+
+    paths
+        .iter()
+        .map(|path| load_render(path, &pokemon_name))
+        .collect()
 }

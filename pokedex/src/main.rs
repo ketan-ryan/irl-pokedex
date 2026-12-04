@@ -12,7 +12,7 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 use iced::widget::image::Handle;
 use include_assets::{NamedArchive, include_dir};
-use log::error;
+use log::{debug, error, warn};
 use screen::Screen;
 use screen::home::home;
 
@@ -20,16 +20,17 @@ use iced::widget::{button, column, space, svg};
 use iced::window::{self};
 use iced::{Center, Element, Event, Fill, Subscription, Task, event};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::elements::common::CommonAssets;
 use crate::elements::gstreamer_stream::VideoFrame;
-use crate::enums::{IOAction, PokedexConfig};
-use crate::screen::browse_pokedex::browse_pokedex;
+use crate::enums::{IOAction, PokedexConfig, PokemonEntry};
+use crate::screen::browse_pokedex::browse_pokedex::{self, PokedexBrowser};
 use crate::screen::browse_pokedex::filter_predicate::RangeOriginator;
-use crate::screen::common::CommonAssets;
 use crate::screen::filter::{filter, slider};
+use crate::screen::info::{forms, gallery, info, relations};
 use crate::screen::register::register;
 
 fn main() -> iced::Result {
@@ -69,6 +70,7 @@ fn main() -> iced::Result {
         .subscription(App::subscription)
         .font(include_bytes!("../assets/OpenSans-Light.ttf"))
         .font(include_bytes!("../assets/OpenSans_Condensed-Semibold.ttf"))
+        .antialiasing(true)
         .run()
 }
 
@@ -130,7 +132,7 @@ struct App {
     error: Option<PokedexError>,
     config: Option<Arc<PokedexConfig>>,
     bottom_handle: iced::widget::image::Handle,
-    common: screen::common::CommonAssets,
+    common: elements::common::CommonAssets,
     last_tick: Instant,
 }
 
@@ -186,16 +188,28 @@ enum Message {
     Init,
     #[allow(unused)]
     WindowOpened(window::Id),
+
     Home(home::Message),
     Register(register::Message),
     PokedexBrowser(browse_pokedex::Message),
     Filter(filter::Message),
     Slider(slider::Message),
+    Info(info::Message),
+    Gallery(gallery::Message),
+    Relations(relations::Message),
+    Forms(forms::Message),
+
     OpenHome,
     OpenRegister(Arc<VideoFrame>),
     OpenSlider(RangeOriginator),
     OpenPokedexBrowser,
     OpenFilter,
+    OpenInfo(PokemonEntry, Vec<PokemonEntry>),
+    OpenInfoFromRegister(String),
+    OpenGallery,
+    OpenRelations,
+    OpenForms,
+
     IOInput(IOAction),
     Tick(Instant),
 }
@@ -271,6 +285,34 @@ impl App {
                 let action = slider.update(message);
                 self.handle_slider_action(action)
             }
+            Message::Info(message) => {
+                let Screen::Info(info) = &mut self.screen else {
+                    return Task::none();
+                };
+                let action = info.update(message);
+                self.handle_info_action(action)
+            }
+            Message::Gallery(message) => {
+                let Screen::Gallery(gallery) = &mut self.screen else {
+                    return Task::none();
+                };
+                let action = gallery.update(message);
+                self.handle_gallery_action(action)
+            }
+            Message::Relations(message) => {
+                let Screen::Relations(relations) = &mut self.screen else {
+                    return Task::none();
+                };
+                let action = relations.update(message);
+                self.handle_relations_action(action)
+            }
+            Message::Forms(message) => {
+                let Screen::Forms(forms) = &mut self.screen else {
+                    return Task::none();
+                };
+                let action = forms.update(message);
+                self.handle_forms_action(action)
+            }
             Message::IOInput(action) => match &mut self.screen {
                 Screen::Home(home) => {
                     Self::handle_home_action(home.update(home::Message::IOInput(action)))
@@ -288,11 +330,32 @@ impl App {
                     let action = slider.update(slider::Message::IOInput(action));
                     self.handle_slider_action(action)
                 }
+                Screen::Info(info) => {
+                    let action = info.update(info::Message::IOInput(action));
+                    self.handle_info_action(action)
+                }
+                Screen::Gallery(gallery) => {
+                    let action = gallery.update(gallery::Message::IOInput(action));
+                    self.handle_gallery_action(action)
+                }
+                Screen::Relations(relations) => {
+                    let action = relations.update(relations::Message::IOInput(action));
+                    self.handle_relations_action(action)
+                }
+                Screen::Forms(forms) => {
+                    let action = forms.update(forms::Message::IOInput(action));
+                    self.handle_forms_action(action)
+                }
             },
             Message::OpenRegister(result) => self.open_register(result),
             Message::OpenPokedexBrowser => self.open_browser(),
             Message::OpenFilter => self.open_filter(),
             Message::OpenSlider(originator) => self.open_slider(originator),
+            Message::OpenInfo(selected, list) => self.open_info(selected, list),
+            Message::OpenInfoFromRegister(name) => self.open_info_from_register(name),
+            Message::OpenGallery => self.open_gallery(),
+            Message::OpenRelations => self.open_relations(),
+            Message::OpenForms => self.open_forms(),
         }
     }
 
@@ -312,6 +375,7 @@ impl App {
             register::Action::GoHome => Task::done(Message::OpenHome),
             register::Action::Run(task) => task.map(Message::Register),
             register::Action::OpenPokedex => Task::done(Message::OpenPokedexBrowser),
+            register::Action::OpenInfo(name) => Task::done(Message::OpenInfoFromRegister(name)),
         }
     }
 
@@ -321,6 +385,9 @@ impl App {
             browse_pokedex::Action::GoHome => Task::done(Message::OpenHome),
             browse_pokedex::Action::Run(task) => task.map(Message::PokedexBrowser),
             browse_pokedex::Action::OpenFilter => Task::done(Message::OpenFilter),
+            browse_pokedex::Action::OpenInfo(selected, pokemon_list) => {
+                Task::done(Message::OpenInfo(selected, pokemon_list))
+            }
         }
     }
 
@@ -346,6 +413,55 @@ impl App {
         }
     }
 
+    fn handle_info_action(&mut self, action: info::Action) -> Task<Message> {
+        match action {
+            info::Action::None => Task::none(),
+            info::Action::Return(browser, task) => {
+                self.screen = Screen::PokedexBrowser(*browser);
+                task.map(Message::PokedexBrowser)
+            }
+            info::Action::Run(task) => task.map(Message::Info),
+            info::Action::OpenGallery => Task::done(Message::OpenGallery),
+            info::Action::OpenRelations => Task::done(Message::OpenRelations),
+            info::Action::OpenForms => Task::done(Message::OpenForms),
+        }
+    }
+
+    fn handle_gallery_action(&mut self, action: gallery::Action) -> Task<Message> {
+        match action {
+            gallery::Action::None => Task::none(),
+            gallery::Action::Return(info, task) => {
+                self.screen = Screen::Info(*info);
+                task.map(Message::Info)
+            }
+            gallery::Action::Run(task) => task.map(Message::Gallery),
+        }
+    }
+
+    fn handle_relations_action(&mut self, action: relations::Action) -> Task<Message> {
+        match action {
+            relations::Action::None => Task::none(),
+            relations::Action::Return(info, task) => {
+                self.screen = Screen::Info(*info);
+                task.map(Message::Info)
+            }
+            relations::Action::Run(task) => task.map(Message::Relations),
+            relations::Action::OpenForms => Task::done(Message::OpenForms),
+        }
+    }
+
+    fn handle_forms_action(&mut self, action: forms::Action) -> Task<Message> {
+        match action {
+            forms::Action::None => Task::none(),
+            forms::Action::Return(info, task) => {
+                self.screen = Screen::Info(*info);
+                task.map(Message::Info)
+            }
+            forms::Action::Run(task) => task.map(Message::Forms),
+            forms::Action::OpenRelations => Task::done(Message::OpenRelations),
+        }
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let screen_sub = match &self.screen {
             Screen::Home(home) => home.subscription().map(Message::Home),
@@ -365,16 +481,16 @@ impl App {
         let (top_id, open) = window::open(window::Settings {
             size: (640, 480).into(),
             position: window::Position::Specific(iced::Point::new(300.0, 200.0)),
-            // resizable: false,
-            // decorations: false,
+            resizable: false,
+            decorations: false,
             ..window::Settings::default()
         });
 
         let (bottom_id, open_second) = window::open(window::Settings {
             size: (640, 480).into(),
             position: window::Position::Specific(iced::Point::new(1000.0, 200.0)),
-            // resizable: false,
-            // decorations: false,
+            resizable: false,
+            decorations: false,
             ..window::Settings::default()
         });
 
@@ -416,19 +532,16 @@ impl App {
         task.map(Message::Register)
     }
 
-    fn open_browser(&mut self) -> Task<Message> {
-        let (browser, task) = browse_pokedex::PokedexBrowser::new(
+    fn build_browser(&mut self) -> (PokedexBrowser, Task<browse_pokedex::Message>) {
+        browse_pokedex::PokedexBrowser::new(
             Arc::clone(self.config.as_ref().unwrap()),
             self.config.as_ref().unwrap().pokedex_json.clone(),
-            self.config
-                .as_ref()
-                .unwrap()
-                .local_dex
-                .borrow()
-                .iter()
-                .cloned()
-                .collect(),
-        );
+            self.config.as_ref().unwrap().local_dex.borrow().clone(),
+        )
+    }
+
+    fn open_browser(&mut self) -> Task<Message> {
+        let (browser, task) = self.build_browser();
         self.screen = Screen::PokedexBrowser(browser);
         task.map(Message::PokedexBrowser)
     }
@@ -451,6 +564,166 @@ impl App {
         let (slider, task) = slider::RangeSliderScreen::new(Box::new(filter), originator);
         self.screen = Screen::Slider(slider);
         task.map(Message::Slider)
+    }
+
+    fn open_gallery(&mut self) -> Task<Message> {
+        let Screen::Info(info) = std::mem::replace(&mut self.screen, Screen::Loading) else {
+            return Task::none();
+        };
+        let (gallery, task) = gallery::Gallery::new(Box::new(info));
+        self.screen = Screen::Gallery(gallery);
+        task.map(Message::Gallery)
+    }
+
+    fn open_relations(&mut self) -> Task<Message> {
+        let info = match std::mem::replace(&mut self.screen, Screen::Loading) {
+            Screen::Info(info) => Box::new(info),
+            Screen::Forms(mut rel) => match rel.return_to.take() {
+                Some(info) => info,
+                None => {
+                    self.screen = Screen::Forms(rel);
+                    warn!("Failed to get info screen from forms");
+                    return Task::none();
+                }
+            },
+            other => {
+                self.screen = other;
+                warn!("Other screen set");
+                return Task::none();
+            }
+        };
+        debug!("Setting screen to relations");
+        let (relations, task) = relations::Relations::new(info);
+        self.screen = Screen::Relations(relations);
+        task.map(Message::Relations)
+    }
+
+    fn open_forms(&mut self) -> Task<Message> {
+        let info = match std::mem::replace(&mut self.screen, Screen::Loading) {
+            Screen::Info(info) => Box::new(info),
+            Screen::Relations(mut rel) => match rel.return_to.take() {
+                Some(info) => info,
+                None => {
+                    self.screen = Screen::Relations(rel);
+                    warn!("Failed to get info screen from relations");
+                    return Task::none();
+                }
+            },
+            other => {
+                self.screen = other;
+                warn!("Other screen set");
+                return Task::none();
+            }
+        };
+        debug!("Setting screen to forms");
+        let form_loc = self.config.as_ref().unwrap().form_location.clone();
+        let (forms, task) = forms::Forms::new(info, form_loc);
+        self.screen = Screen::Forms(forms);
+        task.map(Message::Forms)
+    }
+
+    fn open_info(&mut self, selected: PokemonEntry, list: Vec<PokemonEntry>) -> Task<Message> {
+        let Screen::PokedexBrowser(browser) = std::mem::replace(&mut self.screen, Screen::Loading)
+        else {
+            return Task::none();
+        };
+        let (info, task) = info::Info::new(
+            Box::new(browser),
+            selected,
+            list,
+            self.config.as_ref().unwrap().pokedex_json.clone(),
+            self.config.as_ref().unwrap().local_dex.borrow().clone(),
+            self.config.as_ref().unwrap().saved_imgs_dir.clone(),
+        );
+        self.screen = Screen::Info(info);
+        task.map(Message::Info)
+    }
+
+    fn open_info_from_register(&mut self, name: String) -> Task<Message> {
+        let (mut browser, _load) = self.build_browser();
+        let pokemon_data = self.config.as_ref().unwrap().pokedex_json.clone();
+        let owned_pokemon: HashMap<String, HashSet<String>> =
+            self.config.as_ref().unwrap().local_dex.borrow().clone();
+        let display = pokemon_data
+            .get(&name)
+            .and_then(|d| {
+                if owned_pokemon.contains_key(&name) {
+                    Some(name.clone())
+                } else {
+                    d.display_name.clone()
+                }
+            })
+            .unwrap_or_else(|| name.clone());
+        let entry = PokemonEntry { key: name, display };
+
+        let jump = browser.jump_to_entry(entry.clone());
+
+        // simple case - just have all pokemon base forms
+        let mut pokemon_names: Vec<String> = Vec::new();
+        for (name, info) in &pokemon_data {
+            let base_form = info.base.is_none_or(|b| b);
+            if base_form {
+                pokemon_names.push(name.to_string());
+            }
+        }
+
+        pokemon_names = pokemon_names
+            .iter()
+            .map(|name| {
+                // Some pokemon have different names in the class map and pokedex json,
+                // depending on how they were generated
+                self.config
+                    .as_ref()
+                    .unwrap()
+                    .name_maps
+                    .get(name)
+                    .map(|s| s.as_str())
+                    .unwrap_or(name)
+                    .to_lowercase()
+            })
+            .collect();
+
+        // Sort by pokemon number for better ordering
+        pokemon_names.sort_by_key(|name| {
+            pokemon_data
+                .get(name)
+                .and_then(|info| info.number.parse::<u32>().ok())
+                .unwrap_or(9999)
+        });
+
+        let all_pokemon_entries: Vec<PokemonEntry> = pokemon_names
+            .clone()
+            .into_iter()
+            .map(|name| {
+                let display = pokemon_data
+                    .get(&name)
+                    .and_then(|d| {
+                        if owned_pokemon.contains_key(&name) {
+                            Some(name.clone())
+                        } else {
+                            d.display_name.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| name.clone());
+                PokemonEntry { key: name, display }
+            })
+            .collect();
+
+        let (info, task) = info::Info::new(
+            Box::new(browser),
+            entry,
+            all_pokemon_entries,
+            self.config.as_ref().unwrap().pokedex_json.clone(),
+            owned_pokemon,
+            self.config.as_ref().unwrap().saved_imgs_dir.clone(),
+        );
+        self.screen = Screen::Info(info);
+
+        // forward image loading browser tasks to info
+        Task::batch([
+            jump.map(|m| Message::Info(info::Message::Browser(m))),
+            task.map(Message::Info),
+        ])
     }
 
     fn view(&self, window_id: window::Id) -> Element<'_, Message> {
@@ -490,6 +763,12 @@ impl App {
 
                     content.into()
                 }
+                Screen::Info(info) => info.top_view(&self.common).map(Message::Info),
+                Screen::Gallery(gallery) => gallery.top_view(&self.common).map(Message::Gallery),
+                Screen::Relations(relations) => {
+                    relations.top_view(&self.common).map(Message::Relations)
+                }
+                Screen::Forms(forms) => forms.top_view(&self.common).map(Message::Forms),
             }
         } else {
             iced::widget::container(
@@ -534,6 +813,12 @@ impl App {
                 Screen::Register(register) => register.bottom_view().map(Message::Register),
                 Screen::Filter(filter) => filter.bottom_view(&self.common).map(Message::Filter),
                 Screen::Slider(slider) => slider.bottom_view(&self.common).map(Message::Slider),
+                Screen::Info(info) => info.bottom_view(&self.common).map(Message::Info),
+                Screen::Gallery(gallery) => gallery.bottom_view(&self.common).map(Message::Gallery),
+                Screen::Relations(relations) => {
+                    relations.bottom_view(&self.common).map(Message::Relations)
+                }
+                Screen::Forms(forms) => forms.bottom_view(&self.common).map(Message::Forms),
                 Screen::PokedexBrowser(browser) => browser
                     .bottom_view(&self.common)
                     .map(Message::PokedexBrowser),

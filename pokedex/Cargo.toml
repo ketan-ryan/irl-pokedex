@@ -8,6 +8,7 @@ anyhow = "1.0.102"
 config = "0.15.19"
 cosmic-text = "0.18.2"
 flexi_logger = "0.31.8"
+fs4 = "1.1.0"
 gstreamer = "0.24.4"
 gstreamer-app = "0.24.4"
 gstreamer-video = "0.24.4"
@@ -18,6 +19,7 @@ lazy_static = "1.5.0"
 log = "0.4.29"
 ndarray = "0.17.2"
 noise = "0.9.0"
+petgraph = { version = "0.8.3", features = ["stable_graph"] }
 rand = { version = "0.10.0", features = ["thread_rng"] }
 rayon = "1.11.0"
 serde = { version = "1.0.228", features = ["derive"] }
