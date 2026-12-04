@@ -108,6 +108,9 @@ pub struct Relations {
 
     evo_graph: DiGraph<String, ()>,
 
+    has_mega: bool,
+    has_gmax: bool,
+
     arrow_icon: svg::Handle,
     close_icon: svg::Handle,
     outline_svg: svg::Handle,
@@ -154,6 +157,8 @@ pub enum Action {
 struct Layout {
     graph: DiGraph<String, ()>,
     selection: SelectionGrid,
+    has_mega: bool,
+    has_gmax: bool,
 }
 
 fn compute_layout(info: &Info, state: &RelationsState) -> Layout {
@@ -222,6 +227,8 @@ fn compute_layout(info: &Info, state: &RelationsState) -> Layout {
     Layout {
         graph,
         selection: selection,
+        has_mega,
+        has_gmax,
     }
 }
 
@@ -235,12 +242,19 @@ pub fn capitalize(s: &str) -> String {
 impl Relations {
     pub fn new(return_to: Box<Info>) -> (Self, Task<Message>) {
         let start_state = RelationsState::Evolutions;
-        let Layout { graph, selection } = compute_layout(&return_to, &start_state);
+        let Layout {
+            graph,
+            selection,
+            has_mega,
+            has_gmax,
+        } = compute_layout(&return_to, &start_state);
 
         let mut this = Self {
             return_to: Some(return_to),
 
             evo_graph: graph,
+            has_mega,
+            has_gmax,
 
             arrow_icon: svg::Handle::from_memory(
                 include_bytes!("../../../assets/info_screen/arrow.svg").as_slice(),
@@ -267,9 +281,16 @@ impl Relations {
 
     fn refresh(&mut self) {
         if let Some(info) = self.return_to.as_ref() {
-            let Layout { graph, selection } = compute_layout(info, &self.state);
+            let Layout {
+                graph,
+                selection,
+                has_mega,
+                has_gmax,
+            } = compute_layout(info, &self.state);
             self.evo_graph = graph;
             self.selection = selection;
+            self.has_mega = has_mega;
+            self.has_gmax = has_gmax;
 
             self.close_interaction = IconButtonInteraction::None;
             self.down_interaction = IconButtonInteraction::None;
@@ -363,7 +384,15 @@ impl Relations {
         match section {
             section::TOP_BUTTONS => match col {
                 0 => Some(Message::EvoBtn),
-                1 => Some(Message::MegaBtn),
+                1 => {
+                    if self.has_mega {
+                        Some(Message::MegaBtn)
+                    } else if self.has_gmax {
+                        Some(Message::GigaBtn)
+                    } else {
+                        None
+                    }
+                }
                 2 => Some(Message::GigaBtn),
                 _ => None,
             },
@@ -883,8 +912,11 @@ impl Relations {
 
         // ====================== top button row ======================
         let evos_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, 0);
+        // if we have a mega, we'll always be at col 1
         let megas_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, 1);
-        let gigas_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, 2);
+        // gmax could be col 1 or 2, depending on if we also have mega
+        let giga_col = if self.has_mega { 2 } else { 1 };
+        let gigas_focused = is_focused_at(focus, section::TOP_BUTTONS, 0, giga_col);
 
         let tab = |label: &str, msg: Message, focused, active: bool| {
             if active {
@@ -914,19 +946,11 @@ impl Relations {
         );
 
         let mut top_elements = vec![evos];
-        if info
-            .get_pokemon_info(Some(info.get_current().key))
-            .mega
-            .is_some_and(|megas| megas.len() > 0)
-        {
+        if self.has_mega {
             top_elements.push(megas);
         }
 
-        if info
-            .get_pokemon_info(Some(info.get_current().key))
-            .gmax
-            .is_some()
-        {
+        if self.has_gmax {
             top_elements.push(gigas);
         }
 
