@@ -708,13 +708,14 @@ impl Gallery {
                     };
 
                     let images_left =
-                        text(format!("~{} images remaining", d.images_remaining_short()));
+                        text(format!("~{} images remaining", d.images_remaining_short()))
+                            .color(Color::BLACK);
 
                     column![
                         Space::new(),
                         images_left,
                         row![
-                            text(format!("{:.1} GB", gb(d.used_space))),
+                            text(format!("{:.1} GB", gb(d.used_space))).color(Color::BLACK),
                             progress_bar(0.0..=1.0, frac)
                                 .length(Length::Fill)
                                 .girth(12)
@@ -726,7 +727,7 @@ impl Gallery {
                                     },
                                     ..progress_bar::primary(theme)
                                 }),
-                            text(format!("{:.1} GB", gb(d.total_space))),
+                            text(format!("{:.1} GB", gb(d.total_space))).color(Color::BLACK),
                         ]
                         .spacing(10)
                         .align_y(iced::Alignment::Center)
