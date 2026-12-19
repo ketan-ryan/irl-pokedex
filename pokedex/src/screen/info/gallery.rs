@@ -655,7 +655,7 @@ impl Gallery {
                 container(opaque(
                     modal(
                         Some("Delete selected image?".to_string()), 
-                        text("Would you like to delete the currently selected image shown on the top screen?".to_string()).into(), 
+                        text("Would you like to delete the currently selected image shown on the top screen?".to_string()).color(Color::BLACK).into(), 
                         vec![cancel_button, confirm_button],
                         400.0,
                         200.0,
@@ -678,7 +678,7 @@ impl Gallery {
             bottom_screen.push(
                 container(opaque(modal(
                     Some("Deletion Failed".to_string()),
-                    text(display).into(),
+                    text(display).color(Color::BLACK).into(),
                     vec![confirm_button],
                     400.0,
                     200.0,
@@ -698,7 +698,9 @@ impl Gallery {
                 ));
 
             let body: Element<'a, Message> = match &self.storage_info {
-                None => text("Failed to fetch storage details").into(),
+                None => text("Failed to fetch storage details")
+                    .color(Color::BLACK)
+                    .into(),
                 Some(Err(e)) => text(e.as_str()).into(),
                 Some(Ok(d)) => {
                     let frac = if d.total_space == 0 {
