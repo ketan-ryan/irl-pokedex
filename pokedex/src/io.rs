@@ -645,8 +645,8 @@ pub fn get_form_renders(
         }
     } else {
         match form_info.gender {
-            Gender::Male => vec![base.join("male")],
-            Gender::Female => vec![base.join("female")],
+            Gender::Male => vec![base],
+            Gender::Female => vec![base],
             Gender::Dimorphic => vec![base.join("female"), base.join("male")],
             _ => vec![base],
         }
