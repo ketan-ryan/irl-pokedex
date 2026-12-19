@@ -10,6 +10,7 @@ use iced::{
         scrollable, stack, svg, text,
     },
 };
+use kira::sound::static_sound::StaticSoundData;
 use log::{debug, warn};
 use petgraph::{
     graph::{DiGraph, NodeIndex},
@@ -152,6 +153,7 @@ pub enum Action {
     Return(Box<Info>, Task<crate::info::Message>),
     Run(Task<Message>),
     OpenForms,
+    PlayCry(StaticSoundData),
 }
 
 struct Layout {
@@ -510,6 +512,7 @@ impl Relations {
             }
             Message::Info(msg) => match self.return_to.as_mut().unwrap().update(msg) {
                 info::Action::Run(task) => Action::Run(task.map(Message::Info)),
+                info::Action::PlayCry(sound) => Action::PlayCry(sound),
                 _ => Action::None,
             },
             Message::InfoBtn => match self.return_to.take() {
@@ -518,7 +521,12 @@ impl Relations {
             },
             Message::RelationsBtn => Action::None,
             Message::FormBtn => Action::OpenForms,
-            Message::CryBtn => Action::None,
+            Message::CryBtn => {
+                let Some(info) = self.return_to.as_mut() else {
+                    return Action::None;
+                };
+                Action::Run(info.play_cry().map(Message::Info))
+            }
             Message::EvoBtn => {
                 self.state = RelationsState::Evolutions;
                 Action::None

@@ -12,7 +12,9 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 use iced::widget::image::Handle;
 use include_assets::{NamedArchive, include_dir};
-use log::{debug, error, warn};
+use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
+use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Tween};
+use log::{debug, error, trace, warn};
 use screen::Screen;
 use screen::home::home;
 
@@ -129,11 +131,17 @@ impl std::fmt::Display for PokedexError {
 struct App {
     windows: Option<BTreeMap<window::Id, WindowType>>,
     screen: Screen,
+    bottom_handle: iced::widget::image::Handle,
+
     error: Option<PokedexError>,
     config: Option<Arc<PokedexConfig>>,
-    bottom_handle: iced::widget::image::Handle,
     common: elements::common::CommonAssets,
+
     last_tick: Instant,
+
+    audio_manager: Option<AudioManager>,
+    sound_effects: Vec<StaticSoundData>,
+    cry_handle: Option<StaticSoundHandle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,13 +233,20 @@ impl App {
             Self {
                 screen: Screen::Loading,
                 windows: None,
-                error: None,
-                config: None,
                 bottom_handle: Handle::from_bytes(
                     include_bytes!("../assets/bottom_screen.png").as_slice(),
                 ),
+
+                error: None,
+                config: None,
                 common: CommonAssets::new(pokeball_handle, filter_modal),
+
                 last_tick: Instant::now(),
+
+                audio_manager: AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
+                    .ok(),
+                sound_effects: Vec::new(),
+                cry_handle: None,
             },
             Task::done(Message::Init),
         )
@@ -413,6 +428,20 @@ impl App {
         }
     }
 
+    fn play_cry(&mut self, sound: StaticSoundData) -> Task<Message> {
+        if let Some(manager) = self.audio_manager.as_mut() {
+            // Cancel any currently playing cries
+            if let Some(prev) = self.cry_handle.as_mut() {
+                debug!("Cancelling playing cry");
+                prev.stop(Tween::default());
+            }
+
+            debug!("Playing cry from main");
+            self.cry_handle = manager.play(sound).ok();
+        }
+        Task::none()
+    }
+
     fn handle_info_action(&mut self, action: info::Action) -> Task<Message> {
         match action {
             info::Action::None => Task::none(),
@@ -424,6 +453,7 @@ impl App {
             info::Action::OpenGallery => Task::done(Message::OpenGallery),
             info::Action::OpenRelations => Task::done(Message::OpenRelations),
             info::Action::OpenForms => Task::done(Message::OpenForms),
+            info::Action::PlayCry(sound) => self.play_cry(sound),
         }
     }
 
@@ -447,6 +477,7 @@ impl App {
             }
             relations::Action::Run(task) => task.map(Message::Relations),
             relations::Action::OpenForms => Task::done(Message::OpenForms),
+            relations::Action::PlayCry(sound) => self.play_cry(sound),
         }
     }
 
@@ -459,6 +490,7 @@ impl App {
             }
             forms::Action::Run(task) => task.map(Message::Forms),
             forms::Action::OpenRelations => Task::done(Message::OpenRelations),
+            forms::Action::PlayCry(sound) => self.play_cry(sound),
         }
     }
 
@@ -508,6 +540,13 @@ impl App {
                 self.error = Some(e);
             }
         }
+
+        if self.audio_manager.is_none() {
+            warn!("Could not load audio manager! Proceeding without sound.");
+        } else {
+            trace!("Loaded audio manager successfully.");
+        }
+        // TODO: load sfx
 
         Task::batch([
             open.map(Message::WindowOpened),

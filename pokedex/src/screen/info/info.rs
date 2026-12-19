@@ -28,7 +28,8 @@ use iced::{
     Alignment, Background, Color, Element, Length, Padding, Task, Theme, Vector,
     widget::{Canvas, Space, canvas, column, container, mouse_area, row, stack, svg, text},
 };
-use log::{debug, error, warn};
+use kira::sound::static_sound::StaticSoundData;
+use log::{debug, error, trace, warn};
 use rand::seq::IteratorRandom;
 
 mod section {
@@ -68,6 +69,14 @@ fn build_selection_grid() -> SelectionGrid {
     )
 }
 
+#[derive(Debug, Clone)]
+enum CryState {
+    Idle,
+    Loading,
+    Loaded(StaticSoundData),
+    Failed,
+}
+
 #[derive(Debug)]
 pub struct Info {
     return_to: Option<Box<PokedexBrowser>>,
@@ -98,6 +107,9 @@ pub struct Info {
     info_modal: svg::Handle,
 
     selection: SelectionGrid,
+
+    cry: CryState,
+    cry_generation: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +134,7 @@ pub enum Message {
         key: String,
         result: Result<Vec<GalleryImage>, String>,
     },
+    CryLoaded(u64, Result<StaticSoundData, String>),
 }
 
 pub enum Action {
@@ -131,6 +144,7 @@ pub enum Action {
     OpenGallery,
     OpenRelations,
     OpenForms,
+    PlayCry(StaticSoundData),
 }
 
 impl Info {
@@ -259,6 +273,9 @@ impl Info {
                 type_images,
 
                 selection: build_selection_grid(),
+
+                cry: CryState::Idle,
+                cry_generation: 1,
             },
             Task::done(Message::LoadImages),
         )
@@ -296,6 +313,7 @@ impl Info {
     }
 
     fn go_to(&mut self, entry: PokemonEntry) -> Task<Message> {
+        self.cancel_cry_load();
         self.current_pokemon = entry;
         self.update_info();
 
@@ -388,6 +406,17 @@ impl Info {
         for img in imgs {
             img.thumbnail = img.path == image.path;
         }
+    }
+
+    /// Call when leaving the screen / the pokemon changes. Any in-flight load
+    /// becomes stale, so its result is ignored when it arrives.
+    pub fn cancel_cry_load(&mut self) {
+        self.cry_generation += 1;
+        self.cry = CryState::Idle;
+    }
+
+    pub fn play_cry(&self) -> Task<Message> {
+        Task::done(Message::Cry)
     }
 
     pub fn update(&mut self, msg: Message) -> Action {
@@ -494,7 +523,48 @@ impl Info {
             Message::Info => Action::None,
             Message::Relations => Action::OpenRelations,
             Message::Form => Action::OpenForms,
-            Message::Cry => Action::None,
+            Message::Cry => {
+                match &self.cry {
+                    CryState::Loaded(sound) => Action::PlayCry(sound.clone()),
+                    CryState::Loading => Action::None, // already in flight
+                    CryState::Idle | CryState::Failed => {
+                        self.cry = CryState::Loading;
+                        self.cry_generation += 1;
+                        let generation = self.cry_generation;
+                        let path = io::get_cry_path(&self.current_pokemon.key);
+
+                        Action::Run(Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    StaticSoundData::from_file(path).map_err(|e| e.to_string())
+                                })
+                                .await
+                                .map_err(|e| e.to_string())
+                                .and_then(|r| r)
+                            },
+                            move |result| Message::CryLoaded(generation, result),
+                        ))
+                    }
+                }
+            }
+            Message::CryLoaded(generation, result) => {
+                // stale: cancelled or superseded while loading
+                if generation != self.cry_generation {
+                    trace!("Wrong generation, not loading");
+                    return Action::None;
+                }
+                match result {
+                    Ok(sound) => {
+                        self.cry = CryState::Loaded(sound.clone());
+                        Action::PlayCry(sound)
+                    }
+                    Err(_err) => {
+                        warn!("Failed to play cry with error {_err}");
+                        self.cry = CryState::Failed;
+                        Action::None
+                    }
+                }
+            }
             Message::Browser(m) => match self.return_to.as_mut() {
                 Some(browser) => {
                     let task = browser.update_background(m);

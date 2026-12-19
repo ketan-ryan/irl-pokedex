@@ -11,6 +11,7 @@ use iced::{
         scrollable, stack, svg, text,
     },
 };
+use kira::sound::static_sound::StaticSoundData;
 use log::{debug, warn};
 
 use crate::{
@@ -220,6 +221,7 @@ pub enum Action {
     Run(Task<Message>),
     Return(Box<Info>, Task<crate::info::Message>),
     OpenRelations,
+    PlayCry(StaticSoundData),
 }
 
 impl Forms {
@@ -524,6 +526,7 @@ impl Forms {
             }
             Message::Info(msg) => match self.return_to.as_mut().unwrap().update(msg) {
                 info::Action::Run(task) => Action::Run(task.map(Message::Info)),
+                info::Action::PlayCry(sound) => Action::PlayCry(sound),
                 _ => Action::None,
             },
             Message::InfoBtn => match self.return_to.take() {
@@ -532,7 +535,12 @@ impl Forms {
             },
             Message::RelationsBtn => Action::OpenRelations,
             Message::FormBtn => Action::None,
-            Message::CryBtn => Action::None,
+            Message::CryBtn => {
+                let Some(info) = self.return_to.as_mut() else {
+                    return Action::None;
+                };
+                Action::Run(info.play_cry().map(Message::Info))
+            }
             Message::RenderLoaded(key, res) => {
                 self.pending.remove(&key);
                 match res.map(|h| h.into_iter().next()) {

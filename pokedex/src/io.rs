@@ -657,3 +657,9 @@ pub fn get_form_renders(
         .map(|path| load_render(path, &pokemon_name))
         .collect()
 }
+
+pub fn get_cry_path(pokemon: &str) -> PathBuf {
+    const BASE_PATH: &str = "assets/audio/cries";
+    debug!("Getting cry for {pokemon}");
+    PathBuf::from(BASE_PATH).join(format!("{pokemon}.ogg"))
+}
